@@ -1,0 +1,6 @@
+## Interface: 16001
+## Title: ForeverAIRP
+## Notes: Chat translations and roleplay drafts for WoW Forever
+## Version: 0.1.0
+Core.lua
+Windows.lua

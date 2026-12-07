@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "foreverairp"
+version = "0.1.0"
+description = "Windows chat translation and roleplay assistant for World of Warcraft Forever"
+requires-python = ">=3.11"
+dependencies = ["PyJWT[crypto]>=2.10,<3", "pywin32>=306; sys_platform == 'win32'"]
+
+[project.optional-dependencies]
+voice = ["sounddevice>=0.5,<1", "faster-whisper>=1.1,<2"]
+dev = ["lupa>=2.2,<3"]
+
+[project.gui-scripts]
+foreverairp = "foreverairp.gui:main"
+
+[tool.setuptools]
+packages = ["foreverairp"]
