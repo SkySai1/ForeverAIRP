@@ -3,23 +3,30 @@
 import queue
 import threading
 import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields, replace
 from pathlib import Path
 from tkinter import filedialog, ttk
 
 from .asr_model import download_asr_model
+from .clipboard import ClipboardBusy, ClipboardRequests, WindowsClipboard
+from .context import ContextStore, Profile
 from .intake import ChatLog, Inbox
 from .plan import PlanSession
 from .providers import ChatGPTPlan, CompatibleServer
 from .service import Translator
 from .settings import HOTKEYS, Settings, data_dir
 from .voice import run_voice
-from .windows import read_secret, server_key_path, write_secret
-from .wire import MAX_ROWS, pack, unpack
+from .windows import read_secret, server_key_path, speak_translation, write_secret
+from .wire import MAX_ROWS, Result, pack, unpack
+
+
+OPERATION_LABELS = {"translate": "Перевод", "explain": "Объяснение", "suggest": "Варианты ответа",
+                    "draft": "Своя реплика", "voice": "Голосовая реплика"}
 
 
 class App:
-    def __init__(self, root, directory):
+    def __init__(self, root, directory, *, clipboard=None):
         self.root = root
         self.directory = Path(directory)
         self.settings_path = self.directory / "settings.json"
@@ -31,7 +38,7 @@ class App:
             self.status.set(f"Не удалось загрузить настройки. {exc}")
         self.values = {}
         for field in fields(settings):
-            var = tk.BooleanVar if field.name == "rp" else tk.StringVar
+            var = tk.BooleanVar if isinstance(field.default, bool) else tk.StringVar
             self.values[field.name] = var(root, value=getattr(settings, field.name))
         self.key = tk.StringVar(root)
         self.key_url = None
@@ -49,24 +56,38 @@ class App:
         self.voice_stop = None
         self.log_stop = None
         self.transcript = None
+        self.memory = ContextStore(self.directory)
+        self.exchange = ClipboardRequests(clipboard if clipboard is not None else WindowsClipboard(root.winfo_id()))
+        self.delivery = None
+        self.voice_binding = queue.SimpleQueue()
+        self.awaiting_voice = False
+        self.recorded = None
+        self.speaker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ForeverAIRP-SAPI")
+        self.speech_stop = threading.Event()
+        self.values["speak_translations"].trace_add("write", self._speech_changed)
 
         root.title("ForeverAIRP")
         root.minsize(720, 550)
         tabs = ttk.Notebook(root)
         tabs.pack(fill="both", expand=True, padx=8, pady=8)
-        work, connection, options = [ttk.Frame(tabs, padding=10) for _ in range(3)]
-        for tab, name in ((work, "Чат и реплики"), (connection, "Подключение"), (options, "Языки и ввод")):
+        work, connection, options, profile = [ttk.Frame(tabs, padding=10) for _ in range(4)]
+        for tab, name in ((work, "Чат и реплики"), (connection, "Подключение"), (options, "Языки и ввод"),
+                          (profile, "Память персонажа")):
             tabs.add(tab, text=name)
         self._work_tab(work)
         self._connection_tab(connection)
         self._options_tab(options)
+        self._profile_tab(profile)
         footer = ttk.Frame(root, padding=(12, 0, 12, 8))
         footer.pack(fill="x")
         self._button(footer, "Сохранить настройки", self.save).pack(side="right")
         ttk.Label(footer, textvariable=self.status, wraplength=530).pack(side="left", fill="x", expand=True)
         self.values["base_url"].trace_add("write", lambda *_: self._action(self._load_key))
         self._action(self._load_key)
+        if not self.status.get():
+            self.status.set("Ожидание запроса. В игре откройте /fairp, выберите действие и нажмите Ctrl+C.")
         self.poll_id = root.after(40, self._drain)
+        self.clipboard_id = root.after(200, self._poll_clipboard)
         root.protocol("WM_DELETE_WINDOW", self.close)
         if settings.provider == "chatgpt" and (self.directory / "chatgpt.bin").exists():
             self._action(self._open_plan)
@@ -106,14 +127,15 @@ class App:
         self.incoming = self._table(tab, 1, [("Канал", 110), ("Автор", 130), ("Реплика", 430)])
         bar = ttk.Frame(tab)
         bar.grid(row=2, sticky="w", pady=5)
-        self._button(bar, "Принять пакет из буфера", self.paste).pack(side="left")
+        self._button(bar, "Принять пакет FARP1", self.paste).pack(side="left")
         self._button(bar, "Перевести", self.translate).pack(side="left", padx=5)
         ttk.Label(tab, text="Своя реплика").grid(row=3, sticky="w", pady=(8, 0))
         self.editor = tk.Text(tab, height=3, width=60, wrap="word", undo=True)
         self.editor.grid(row=4, sticky="ew")
         bar = ttk.Frame(tab)
         bar.grid(row=5, sticky="w", pady=5)
-        self._button(bar, "Подготовить реплику", self.draft).pack(side="left")
+        self._button(bar, "Перевести для игры", self.draft).pack(side="left")
+        self._button(bar, "Оставить оригинал", lambda: self.draft(original=True)).pack(side="left", padx=5)
         self.voice_button = self._button(bar, "Включить микрофон", self.toggle_voice)
         self.voice_button.pack(side="left", padx=5)
         ttk.Label(tab, text="Готово для игры").grid(row=6, sticky="w", pady=(8, 0))
@@ -176,6 +198,45 @@ class App:
         self._button(tab, "Обзор…", lambda: self._browse("log_path")).grid(row=10, column=2, padx=4)
         self.log_button = self._button(tab, "Читать новые строки", self.toggle_log)
         self.log_button.grid(row=11, column=1, sticky="w")
+        ttk.Checkbutton(tab, text="Озвучивать входящие переводы голосом Windows",
+                        variable=self.values["speak_translations"]).grid(row=12, columnspan=3, sticky="w", pady=6)
+
+    def _profile_tab(self, tab):
+        tab.columnconfigure(1, weight=1)
+        ttk.Label(tab, text="Персонаж-мир").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.profile_name = ttk.Combobox(tab, postcommand=lambda: self._action(self._list_profiles))
+        self.profile_name.grid(row=0, column=1, sticky="ew")
+        self.profile_name.bind("<<ComboboxSelected>>", lambda _: self._action(self._load_profile))
+        self._button(tab, "Открыть", self._load_profile).grid(row=0, column=2, padx=4)
+        self.profile_fields = {}
+        labels = (("biography", "История персонажа"), ("style", "Манера речи"),
+                  ("lore", "Сведения о мире"), ("glossary", "Глоссарий"))
+        for i, (key, label) in enumerate(labels, 1):
+            ttk.Label(tab, text=label).grid(row=i, column=0, sticky="nw", pady=5)
+            editor = tk.Text(tab, width=46, height=3, wrap="word", undo=True)
+            editor.grid(row=i, column=1, columnspan=2, sticky="nsew", pady=4)
+            tab.rowconfigure(i, weight=1)
+            self.profile_fields[key] = editor
+        self._button(tab, "Сохранить профиль", self._save_profile).grid(row=5, column=1, sticky="w", pady=4)
+
+    def _list_profiles(self):
+        self.profile_name.configure(values=self.memory.characters())
+
+    def _load_profile(self):
+        profile = self.memory.profile(self.profile_name.get().strip())
+        for key, editor in self.profile_fields.items():
+            editor.delete("1.0", "end")
+            editor.insert("1.0", getattr(profile, key))
+
+    def _save_profile(self):
+        profile = Profile(self.profile_name.get().strip(),
+                          **{k: e.get("1.0", "end-1c") for k, e in self.profile_fields.items()})
+
+        def saved(_):
+            self._list_profiles()
+            self.status.set(f"Профиль {profile.character} сохранён.")
+
+        self._run("Сохранение профиля…", lambda: self.memory.save_profile(profile), saved)
 
     def _browse(self, name):
         path = (filedialog.askdirectory(parent=self.root) if name == "model_dir"
@@ -278,7 +339,7 @@ class App:
                 self.status.set(str(exc))
         self.poll_id = self.root.after(40, self._drain)
 
-    def _run(self, status, work, success):
+    def _run(self, status, work, success, failure=None):
         if self.busy:
             self.status.set("Дождитесь завершения текущего запроса.")
             return
@@ -295,11 +356,114 @@ class App:
             try:
                 result = work()
             except Exception as exc:
-                self._post(finish, self.status.set, f"Не удалось выполнить запрос. {exc}")
+                self._post(finish, failure or self.status.set, f"Не удалось выполнить запрос. {exc}")
             else:
                 self._post(finish, success, result)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _poll_clipboard(self):
+        try:
+            self.exchange.poll()
+        except ClipboardBusy:
+            pass
+        except Exception as exc:
+            self.status.set(f"Ошибка чтения запроса. {exc}")
+        try:
+            self._advance_requests()
+        except ClipboardBusy:
+            pass  # The matching result stays pending until the next poll.
+        except Exception as exc:
+            self._request_failed(str(exc))
+        self.clipboard_id = self.root.after(200, self._poll_clipboard)
+
+    def _advance_requests(self):
+        if self.delivery is not None:
+            result, fresh = self.delivery
+            placed = self.exchange.publish(result)
+            self.delivery = None
+            if placed:
+                self.status.set("Результат в буфере. Вставьте его в /fairp import.")
+                self.root.bell()
+            else:
+                self.status.set("Буфер изменился. Результат сохранён в «Готово для игры».")
+            if fresh and result.operation == "translate":
+                self._queue_speech(result.texts[0])
+        if self.busy:
+            return
+        if self.recorded is not None:
+            words, self.recorded = self.recorded, None
+            self._process_request(self.exchange.active.request, words)
+            return
+        job = self.exchange.take()
+        if job is not None:
+            self._process_request(job.request)
+
+    def _take_voice_binding(self):
+        try:
+            return self.voice_binding.get_nowait()
+        except queue.Empty:
+            return None
+
+    def _request_failed(self, message):
+        self.exchange.active = self.delivery = self.recorded = None
+        self.awaiting_voice = False
+        self._take_voice_binding()
+        self.status.set(f"{message} Для повтора скопируйте запрос ещё раз.")
+
+    def _process_request(self, request, words=None):
+        settings, key = self.settings(), self.key.get()
+        plan_ready = bool(self.plan_models)
+
+        def generate(profile, history):
+            settings.validate_connection()
+            if settings.provider == "chatgpt" and not plan_ready:
+                raise ValueError("Получите список моделей аккаунта во вкладке подключения.")
+            translator = Translator(self._provider(settings, key), settings)
+            return translator.respond(request, profile, history, words)
+
+        def work():
+            if request.operation == "voice" and words is None:
+                return self.memory.recall(request), False
+            return self.memory.process(request, generate)
+
+        def ready(outcome):
+            result, fresh = outcome
+            if result is None:
+                if self.voice_stop and self.voice_stop.is_set():
+                    self._request_failed("Микрофон отключается.")
+                    return
+                self.awaiting_voice = True
+                self.voice_binding.put(request.id)
+                if self.voice_stop is None:
+                    self.toggle_voice()
+                else:
+                    self.status.set("Запрос принят. Удерживайте клавишу микрофона и продиктуйте реплику.")
+                return
+            self.delivery = result, fresh
+            key = "R-" + result.id
+            if key not in self.outputs:
+                self.outputs[key] = result
+                self.outgoing.insert("", "end", iid=key, values=(OPERATION_LABELS[result.operation],
+                                     request.channel, request.author, " / ".join(result.texts)))
+            self.outgoing.selection_set(key)
+            self.outgoing.see(key)
+
+        self._run(f"{OPERATION_LABELS[request.operation]} · {request.character}…", work, ready, self._request_failed)
+
+    def _speech_changed(self, *_):
+        self.speech_stop.set()
+        self.speech_stop = threading.Event()
+
+    def _queue_speech(self, text):
+        if self.values["speak_translations"].get():
+            self.speaker.submit(self._speak, text, self.speech_stop)
+
+    def _speak(self, text, stopped):
+        try:
+            speak_translation(text, stopped)
+        except Exception as exc:
+            self._post(self.status.set, f"Перевод сохранён. Не удалось озвучить его. {exc}")
 
     def _session(self):
         if self.plan is None:
@@ -408,15 +572,16 @@ class App:
             self.outputs[key] = row
             kind = "Перевод" if row.kind == "T" else "Реплика"
             self.outgoing.insert("", "end", iid=key, values=(kind, row.channel, row.author, row.text))
+            if row.kind == "T":
+                self._queue_speech(row.text)
         self.outgoing.selection_set(key)
         self.outgoing.see(key)
 
-    def _translator_settings(self, *, draft=False):
+    def _translator_settings(self):
         settings = self.settings()
-        if not draft or settings.rp:
-            settings.validate_connection()
-            if settings.provider == "chatgpt" and not self.plan_models:
-                raise ValueError("Получите список моделей аккаунта во вкладке подключения.")
+        settings.validate_connection()
+        if settings.provider == "chatgpt" and not self.plan_models:
+            raise ValueError("Получите список моделей аккаунта во вкладке подключения.")
         return settings, self.key.get()
 
     def translate(self):
@@ -446,14 +611,14 @@ class App:
 
         self._run("Идёт перевод…", work, ready)
 
-    def draft(self):
+    def draft(self, *, original=False):
         text = self.editor.get("1.0", "end-1c")
         source = self.transcript[1] if self.transcript and self.transcript[0] == text else None
-        settings, key = self._translator_settings(draft=True)
+        settings, key = (replace(self.settings(), rp=False), "") if original else self._translator_settings()
 
         def work():
-            provider = self._provider(settings, key) if settings.rp else None
-            return Translator(provider, settings).draft(text, source)
+            provider = None if original else self._provider(settings, key)
+            return Translator(provider, settings).draft(text, source, translate=not original)
 
         def ready(row):
             self._add_output(row)
@@ -463,10 +628,17 @@ class App:
 
     def copy(self):
         rows = [self.outputs[key] for key in self.outgoing.selection()]
-        packet = pack(rows)
+        if any(isinstance(row, Result) for row in rows):
+            if len(rows) != 1:
+                raise ValueError("Выберите один результат запроса из игры.")
+            packet = rows[0].packet()
+            command = "/fairp import"
+        else:
+            packet = pack(rows)
+            command = "/fairp legacyimport"
         self.root.clipboard_clear()
         self.root.clipboard_append(packet)
-        self.status.set(f"Скопировано реплик — {len(rows)}. Откройте /fairp import в игре.")
+        self.status.set(f"Скопировано результатов — {len(rows)}. Откройте {command} в игре.")
 
     def toggle_log(self):
         if self.log_stop:
@@ -518,18 +690,32 @@ class App:
         stopped = self.voice_stop = threading.Event()
         self.voice_button.configure(text="Отключить микрофон")
         self.status.set("Загрузка локальной модели речи…")
+        last_error = ""
 
         def receive(kind, value):
+            nonlocal last_error
             if kind == "finished":
                 self.voice_stop = None
                 self.voice_button.configure(text="Включить микрофон", state="normal")
+                if self.awaiting_voice:
+                    self._request_failed(last_error or "Запись остановлена.")
                 if self.status.get() == "Отключение микрофона…":
                     self.status.set("Микрофон отключён.")
             elif kind == "error":
+                last_error = value
                 self.status.set(value)
             elif not stopped.is_set():
                 if kind == "ready":
                     self.status.set(f"Для записи удерживайте {value}.")
+                elif kind in {"voice_result", "voice_error"}:
+                    ticket, payload = value
+                    active = self.exchange.active
+                    if self.awaiting_voice and active and active.request.id == ticket:
+                        self.awaiting_voice = False
+                        if kind == "voice_error":
+                            self._request_failed(payload)
+                        else:
+                            self.recorded = payload
                 elif kind == "transcript":
                     text, language = value
                     if self.editor.get("1.0", "end-1c").strip():
@@ -542,6 +728,8 @@ class App:
                     self.status.set(f"Речь распознана ({language}). Проверьте свою реплику.")
 
         def notify(kind, value):
+            if kind == "press":
+                return self._take_voice_binding()
             self._post(receive, kind, value)
 
         def listen():
@@ -558,10 +746,12 @@ class App:
         if self.closing.is_set():
             return
         self.closing.set()
-        for event in (self.voice_stop, self.log_stop, self.download_stop):
+        for event in (self.voice_stop, self.log_stop, self.download_stop, self.speech_stop):
             if event:
                 event.set()
         self.root.after_cancel(self.poll_id)
+        self.root.after_cancel(self.clipboard_id)
+        self.speaker.shutdown(wait=False, cancel_futures=True)
         self.root.destroy()
 
 

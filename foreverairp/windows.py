@@ -33,6 +33,25 @@ def server_key_path(directory, url):
     return directory / ("server-" + origin + ".bin")
 
 
+def speak_translation(text, stopped):
+    """Run on a worker; SAPI uses the installed Windows voice and literal text."""
+    if stopped.is_set():
+        return
+    import pythoncom
+    from win32com.client import Dispatch
+
+    pythoncom.CoInitialize()
+    try:
+        voice = Dispatch("SAPI.SpVoice")
+        voice.Speak(text, 17)  # SVSFlagsAsync | SVSFIsNotXML
+        while not voice.WaitUntilDone(100):
+            if stopped.is_set():
+                voice.Speak("", 3)  # SVSFlagsAsync | SVSFPurgeBeforeSpeak
+                break
+    finally:
+        pythoncom.CoUninitialize()
+
+
 def watch_hotkey(name, stopped, edge, ready, *, user32=None):
     """Own the registration on this thread. Callbacks only enqueue notifications."""
     if name not in HOTKEYS:

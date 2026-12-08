@@ -106,10 +106,10 @@ class ImportTests(AddonCase):
 
 
 class TranslationWindowTests(AddonCase):
-    def test_slash_and_export_highlight_the_repeatable_packet(self):
-        self.game.command("")
+    def test_legacy_export_highlights_the_repeatable_batch(self):
+        self.game.command("history")
         self.game.capture()
-        self.game.click(self.game.chat, "Экспорт")
+        self.game.command("legacy")
         self.assertTrue(self.game.chat.shown and self.game.transfer.shown and self.game.field.highlight)
         self.assertEqual(self.game.field.text, self.addon.export())
 

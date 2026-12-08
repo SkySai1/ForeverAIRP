@@ -48,6 +48,7 @@ class Settings:
     model_dir: str = ""
     hotkey: str = "F8"
     log_path: str = ""
+    speak_translations: bool = False
 
     def validate_connection(self):
         if self.provider not in {"server", "chatgpt"}:

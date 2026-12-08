@@ -3,6 +3,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 
+from foreverairp.wire import RESULT_MARK, Request
 from support import Game, GuiCase
 
 
@@ -24,7 +25,7 @@ class ExchangeTests(GuiCase):
             self.finish_job()
         with patch.object(self.root, "clipboard_clear"), patch.object(self.root, "clipboard_append") as put:
             self.app.copy()
-        game.command("import")
+        game.command("legacyimport")
         game.field.edit(game.field, put.call_args.args[0])
         game.click(game.transfer, "Принять")
         self.assertEqual(list(game.lines.messages.values()), ["[GUILD] Ира (en): Привет"])
@@ -41,7 +42,8 @@ class ExchangeTests(GuiCase):
             def do_POST(self):
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 requests.append((self.path, data))
-                output = "За Азерот!" if data["messages"][1]["content"] == "For Azeroth!" else "Light guide us!"
+                content = json.loads(data["messages"][1]["content"])
+                output = "*Packs the pipe with tobacco.*" if "utterance" in content else "За Азерот!"
                 reply = json.dumps({"choices": [{"message": {"content": json.dumps({"language": "en", "text": output})}}]}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -57,35 +59,32 @@ class ExchangeTests(GuiCase):
         self.app.values["base_url"].set(f"http://127.0.0.1:{server.server_port}/v1")
         self.app.values["server_model"].set("test-model")
         game.capture("For Azeroth!", "Ира", "CHAT_MSG_GUILD")
-        game.command("export")
-        with patch.object(self.root, "clipboard_get", return_value=game.field.text):
-            self.app.paste()
-            self.app.paste()
-        self.app.translate()
-        self.finish_job()
+        game.command("")
+        game.click(game.journal, "Перевести")
+        query = Request.parse(game.field.text)
+        self.clipboard.put(game.field.text)
+        self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
         self.assertEqual(len(self.app.outputs), 1, self.app.status.get())
-
-        def deliver():
-            with patch.object(self.root, "clipboard_clear"), patch.object(self.root, "clipboard_append") as clipboard:
-                self.app.copy()
-            game.command("import")
-            game.field.edit(game.field, clipboard.call_args.args[0])
-            game.field.fire(game.field, "OnEnterPressed")
-
-        deliver()
-        deliver()
+        game.deliver(self.clipboard.text)
+        game.deliver(self.clipboard.text)
         self.assertEqual(list(game.lines.messages.values()), ["[GUILD] Ира (en): За Азерот!"])
+        self.assertEqual(game.addon.history[1].requestID, query.id)
         self.assertEqual(len(game.addon.outbox), 0)
         self.app.values["rp"].set(True)
-        self.app.editor.insert("1.0", "В добрый путь.")
-        self.app.draft()
-        self.finish_job()
-        deliver()
-        deliver()
-        self.assertEqual((len(game.addon.drafts), game.editor.text), (1, "Light guide us!"))
+        editor = game.child(game.journal, "EditBox")
+        editor.edit(editor, "*Набиваю трубку табаком.*")
+        game.click(game.journal, "Своя реплика")
+        self.clipboard.put(game.field.text)
+        self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
+        game.deliver(self.clipboard.text)
+        game.deliver(self.clipboard.text)
+        self.assertEqual((len(game.addon.drafts), game.editor.text), (1, "*Packs the pipe with tobacco.*"))
         self.assertIsNone(game.g.activeChat)
-        game.editor.edit(game.editor, "Light guide us, friend!")
+        game.editor.edit(game.editor, "*Packs the old pipe with tobacco.*")
         game.click(game.drafts, "Вставить в чат")
-        self.assertEqual((game.g.activeChat.text, game.g.sent), ("Light guide us, friend!", 0))
+        self.assertEqual((game.g.activeChat.text, game.g.sent), ("*Packs the old pipe with tobacco.*", 0))
         self.assertEqual([path for path, _ in requests], ["/v1/chat/completions"] * 2)
         self.assertEqual([req["messages"][1]["role"] for _, req in requests], ["user", "user"])
+        outgoing = json.loads(requests[1][1]["messages"][1]["content"])
+        self.assertEqual((outgoing["utterance"], outgoing["selected"]["author"]), ("*Набиваю трубку табаком.*", "Ира"))
+        self.assertEqual(self.root.bell.call_count, 2)

@@ -1,6 +1,6 @@
 local _, A = ...
 
-A.outbox, A.history, A.drafts = {}, {}, {}
+A.outbox, A.history, A.drafts, A.journal = {}, {}, {}, {}
 A.dropped = 0
 A.events = {
     CHAT_MSG_SAY = "SAY", CHAT_MSG_YELL = "YELL", CHAT_MSG_EMOTE = "EMOTE",
@@ -10,11 +10,19 @@ A.events = {
     CHAT_MSG_INSTANCE_CHAT = "INSTANCE", CHAT_MSG_INSTANCE_CHAT_LEADER = "INSTANCE",
     CHAT_MSG_WHISPER = "WHISPER", CHAT_MSG_WHISPER_INFORM = "WHISPER_OUT",
     CHAT_MSG_CHANNEL = "CHANNEL",
+    CHAT_MSG_MONSTER_SAY = "NPC_SAY", CHAT_MSG_MONSTER_YELL = "NPC_YELL",
+    CHAT_MSG_MONSTER_WHISPER = "NPC_WHISPER", CHAT_MSG_MONSTER_EMOTE = "NPC_EMOTE",
+    CHAT_MSG_RAID_BOSS_EMOTE = "BOSS_EMOTE", CHAT_MSG_RAID_BOSS_WHISPER = "BOSS_WHISPER",
 }
 
 local seq = 0
-local session = string.format("%d-%d-%d", GetServerTime(), GetTime() * 1000, math.random(1000, 9999))
+local session = string.format("%d-%d-%d", (GetServerTime or time)(), GetTime() * 1000, math.random(1000, 999999))
 local seen, recent = {}, {}
+
+function A.nextID()
+    seq = seq + 1
+    return session .. "-" .. seq
+end
 
 local function readable(value)
     return not (issecretvalue and issecretvalue(value)) and type(value) == "string"
@@ -80,12 +88,15 @@ function A.capture(event, text, author, _, fullName, _, _, _, _, baseName)
     text, author = clean(text), clean(author)
     if #text > 2048 or #author > 128 or #channel > 128 or not hasText(text) then return end
     if not validUTF8(text) or not validUTF8(author) or not validUTF8(channel) then return end
-    seq = seq + 1
     if #A.outbox == 120 then
         table.remove(A.outbox, 1)
         A.dropped = A.dropped + 1
     end
-    A.outbox[#A.outbox + 1] = {id = session .. "-" .. seq, channel = channel, author = author, text = text}
+    local row = {id = A.nextID(), channel = channel, author = author, text = text}
+    A.outbox[#A.outbox + 1] = row
+    if #A.journal == 120 then table.remove(A.journal, 1) end
+    A.journal[#A.journal + 1] = row
+    return row
 end
 
 local function unhex(s, limit)
@@ -94,6 +105,8 @@ local function unhex(s, limit)
     if value:find("[%z\1-\31\127]") or not validUTF8(value) then return nil end
     return value
 end
+
+A.codec = {readable = readable, hasText = hasText, validUTF8 = validUTF8, hex = hex, unhex = unhex}
 
 function A.literal(s)
     return (s:gsub("|", "||"))
@@ -119,6 +132,28 @@ local function splitDraft(s)
     return parts
 end
 
+function A.addHistory(r)
+    A.history[#A.history + 1] = r
+    if #A.history > 200 then table.remove(A.history, 1) end
+end
+
+function A.acknowledge(id)
+    for i, queued in ipairs(A.outbox) do
+        if queued.id == id then table.remove(A.outbox, i); break end
+    end
+end
+
+A.draftLabels = {}
+function A.addDraft(text, label)
+    local parts = splitDraft(text)
+    for _, part in ipairs(parts) do
+        A.drafts[#A.drafts + 1] = part
+        A.draftLabels[#A.draftLabels + 1] = label or ""
+        if #A.drafts > 200 then table.remove(A.drafts, 1); table.remove(A.draftLabels, 1) end
+    end
+    return #parts
+end
+
 local function apply(r)
     local key = r.kind .. ":" .. r.id
     if seen[key] then return false end
@@ -126,18 +161,10 @@ local function apply(r)
     recent[#recent + 1] = key
     if #recent > 512 then seen[table.remove(recent, 1)] = nil end
     if r.kind == "T" then
-        A.history[#A.history + 1] = r
-        if #A.history > 200 then table.remove(A.history, 1) end
-        for i, queued in ipairs(A.outbox) do
-            if queued.id == r.id then table.remove(A.outbox, i); break end
-        end
+        A.addHistory(r)
+        A.acknowledge(r.id)
     else
-        local parts = splitDraft(r.text)
-        for _, part in ipairs(parts) do
-            A.drafts[#A.drafts + 1] = part
-            if #A.drafts > 200 then table.remove(A.drafts, 1) end
-        end
-        return true, #parts
+        return true, A.addDraft(r.text)
     end
     return true
 end
@@ -167,10 +194,12 @@ function A.insertDraft(text)
     if not readable(text) or not hasText(text) then return nil, "Выберите реплику." end
     if text:match("^%s*/") then return nil, "Реплика начинается с команды. Отредактируйте её." end
     local plain = A.literal(text)
-    if not ChatFrameUtil or not ChatFrameUtil.GetActiveWindow or not ChatFrameUtil.OpenChat then
+    local getActive = ChatFrameUtil and ChatFrameUtil.GetActiveWindow or ChatEdit_GetActiveWindow
+    local openChat = ChatFrameUtil and ChatFrameUtil.OpenChat or ChatFrame_OpenChat
+    if not getActive or not openChat then
         return nil, "Поле ввода чата недоступно."
     end
-    local box = ChatFrameUtil.GetActiveWindow()
+    local box = getActive()
     local current = ""
     if box then
         current = box:GetText()
@@ -182,7 +211,7 @@ function A.insertDraft(text)
     if box then
         box:Insert(plain)
     else
-        ChatFrameUtil.OpenChat(plain, SELECTED_CHAT_FRAME or DEFAULT_CHAT_FRAME)
+        openChat(plain, SELECTED_CHAT_FRAME or DEFAULT_CHAT_FRAME)
     end
     return true
 end

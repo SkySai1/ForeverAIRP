@@ -56,13 +56,103 @@ def unpack(packet, kinds=("C",)):
         parts = row.split(",")
         if len(parts) != 6 or parts[0] not in kinds:
             raise ValueError("Пакет содержит сообщение неверного типа.")
-        fields = []
-        for value, limit in zip(parts[2:], FIELD_LIMITS):
-            if len(value) > limit * 2 or not re.fullmatch(r"(?:[a-fA-F0-9]{2})*", value):
-                raise ValueError("Повреждено поле пакета.")
-            try:
-                fields.append(bytes.fromhex(value).decode("utf-8"))
-            except UnicodeDecodeError as exc:
-                raise ValueError("Поле пакета содержит повреждённый UTF-8.") from exc
+        fields = [_decoded(value, limit) for value, limit in zip(parts[2:], FIELD_LIMITS)]
         records.append(Record(*parts[:2], *fields).validate())
     return records
+
+
+REQUEST_MARK = "FARP2;Q,"
+RESULT_MARK = "FARP2;R,"
+OPERATIONS = {"translate", "explain", "suggest", "draft", "voice"}
+
+
+def _encoded(value, limit, required=False):
+    data = value.encode("utf-8")
+    if len(data) > limit or re.search(r"[\x00-\x1f\x7f]", value) or (required and not value.strip()):
+        raise ValueError("Недопустимый текст в пакете ForeverAIRP.")
+    return data.hex()
+
+
+def _decoded(field, limit):
+    if len(field) > 2 * limit or not re.fullmatch(r"(?:[a-fA-F0-9]{2})*", field):
+        raise ValueError("Повреждено поле пакета ForeverAIRP.")
+    try:
+        return bytes.fromhex(field).decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("Повреждён UTF-8 в пакете ForeverAIRP.") from None
+
+
+def _envelope(request_id, operation, source_id):
+    if not ID.fullmatch(request_id) or operation not in OPERATIONS:
+        raise ValueError("Неизвестная операция или идентификатор запроса.")
+    if not ID.fullmatch(source_id) and not (source_id == "" and operation in {"draft", "voice"}):
+        raise ValueError("Некорректная ссылка на исходную реплику.")
+    return [request_id, operation, source_id]
+
+
+@dataclass(frozen=True)
+class Request:
+    id: str
+    operation: str
+    source_id: str
+    character: str
+    channel: str
+    author: str
+    original: str
+    body: str = ""
+
+    def packet(self):
+        fields = _envelope(self.id, self.operation, self.source_id)
+        if not self.source_id and (self.channel or self.author or self.original):
+            raise ValueError("Для контекста требуется идентификатор реплики.")
+        if self.body and self.operation != "draft":
+            raise ValueError("Лишний текст в запросе.")
+        fields.extend((_encoded(self.character, 128, True), _encoded(self.channel, 128, bool(self.source_id)),
+                       _encoded(self.author, 128), _encoded(self.original, MAX_TEXT, bool(self.source_id)),
+                       _encoded(self.body, MAX_TEXT, self.operation == "draft")))
+        return REQUEST_MARK + ",".join(fields)
+
+    @classmethod
+    def parse(cls, packet):
+        if len(packet) > MAX_PACKET or not packet.startswith(REQUEST_MARK):
+            raise ValueError("Ожидался запрос ForeverAIRP версии 2.")
+        fields = packet[len(REQUEST_MARK):].split(",")
+        if len(fields) != 8:
+            raise ValueError("Неполный запрос ForeverAIRP.")
+        request = cls(*fields[:3], *(_decoded(f, n) for f, n in zip(fields[3:], (128, 128, 128, MAX_TEXT, MAX_TEXT))))
+        request.packet()
+        return request
+
+
+@dataclass(frozen=True)
+class Result:
+    id: str
+    operation: str
+    source_id: str
+    language: str
+    texts: tuple[str, ...]
+
+    def check_request(self, request):
+        if (self.id, self.operation, self.source_id) != (request.id, request.operation, request.source_id):
+            raise ValueError("Результат не соответствует запросу.")
+        return self
+
+    def packet(self):
+        fields = _envelope(self.id, self.operation, self.source_id)
+        count = 3 if self.operation == "suggest" else 1
+        if len(self.texts) != count or len(set(self.texts)) != count:
+            raise ValueError("Модель вернула неверное количество разных вариантов.")
+        fields.append(_encoded(self.language, 35, True))
+        fields.extend(_encoded(text, MAX_TEXT, True) for text in self.texts)
+        return RESULT_MARK + ",".join(fields)
+
+    @classmethod
+    def parse(cls, packet):
+        if len(packet) > MAX_PACKET or not packet.startswith(RESULT_MARK):
+            raise ValueError("Ожидался результат ForeverAIRP версии 2.")
+        fields = packet[len(RESULT_MARK):].split(",")
+        if not 5 <= len(fields) <= 7:
+            raise ValueError("Повреждён результат ForeverAIRP.")
+        result = cls(*fields[:3], _decoded(fields[3], 35), tuple(_decoded(f, MAX_TEXT) for f in fields[4:]))
+        result.packet()
+        return result

@@ -176,7 +176,7 @@ class DownloadGuiTests(GuiCase):
                 self.wait_for(lambda: self.app.download_progress.get() == "42 %")
                 self.app.download_button.invoke()
                 self.app.editor.insert("1.0", "Привет")
-                self.app.draft()
+                self.app.draft(original=True)
                 self.finish_job()
                 self.assertEqual(next(iter(self.app.outputs.values())).text, "Привет")
             finally:

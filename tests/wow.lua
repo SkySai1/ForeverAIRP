@@ -6,6 +6,8 @@ SECRET = {}
 function issecretvalue(value) return rawequal(value, SECRET) or value == "protected-value" end
 function GetServerTime() return 1700000000 end
 function GetTime() return 15.125 end
+function UnitName() return "Руна" end
+function GetRealmName() return "Forever" end
 C_EventUtils = {IsEventValid = function(event) return event ~= "CHAT_MSG_INSTANCE_CHAT_LEADER" end}
 
 local widget = {}
@@ -25,6 +27,7 @@ function CreateFrame(kind, name, parent, template)
 end
 function widget:CreateFontString() return CreateFrame("FontString", nil, self) end
 function widget:SetScript(event, handler) self.hooks[event] = handler end
+function widget:GetScript(event) return self.hooks[event] end
 function widget:RegisterEvent(event)
     assert(C_EventUtils.IsEventValid(event))
     self.events[event] = true
@@ -35,6 +38,7 @@ function widget:GetText() return self.text end
 function widget:edit(text) self.text = text; self:fire("OnTextChanged", true) end
 function widget:Show() self.shown = true end
 function widget:Hide() self.shown = false end
+function widget:IsShown() return self.shown end
 function widget:SetFocus() self.focus = true end
 function widget:ClearFocus() self.focus = false end
 function widget:HighlightText() self.highlight = true end

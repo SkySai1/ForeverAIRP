@@ -17,7 +17,7 @@ local function button(parent, text, x, y, width, click)
 end
 
 local function window(name, title, w, h, x, y)
-    local f = CreateFrame("Frame", name, UIParent, "BackdropTemplate")
+    local f = CreateFrame("Frame", name, UIParent, BackdropTemplateMixin and "BackdropTemplate")
     f:SetSize(w, h)
     f:SetPoint("CENTER", UIParent, "CENTER", x, y)
     f:SetBackdrop({bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
@@ -50,6 +50,7 @@ end
 local chat = window("ForeverAIRPTranslations", "Переводы чата", 440, 265, -200, 125)
 local draft = window("ForeverAIRPDraft", "Реплика для чата", 440, 165, -200, -105)
 local transfer = window("ForeverAIRPTransfer", "Обмен с ассистентом", 450, 138, 150, 30)
+local journal = window("ForeverAIRPJournal", "Журнал реплик", 560, 440, 0, 40)
 transfer:SetFrameStrata("DIALOG")
 local status = label(transfer, "", 14, -38)
 local field = edit(transfer, 18, -62, 414, 26)
@@ -73,7 +74,8 @@ local function renderChat()
     filter:SetText(selected and A.literal(selected) or "Все каналы")
     for _, row in ipairs(A.history) do
         if not selected or row.channel == selected then
-            lines:AddMessage(A.literal(string.format("[%s] %s (%s): %s", row.channel, row.author, row.language, row.text)))
+            local prefix = row.kind == "E" and "Объяснение · " or ""
+            lines:AddMessage(A.literal(string.format("%s[%s] %s (%s): %s", prefix, row.channel, row.author, row.language, row.text)))
         end
     end
 end
@@ -102,7 +104,8 @@ draftText:SetScript("OnTextChanged", function(self, userInput)
 end)
 local function showDraft(i)
     position = math.min(#A.drafts, math.max(1, i))
-    page:SetText(position .. " / " .. #A.drafts)
+    local name = A.draftLabels[position] or ""
+    page:SetText(position .. " / " .. #A.drafts .. (name ~= "" and "   " .. A.literal(name) or ""))
     draftText:SetText(A.drafts[position] or "")
     draftText:SetCursorPosition(0)
 end
@@ -115,36 +118,120 @@ button(draft, "Вставить в чат", 105, 10, 155, function()
     page:SetText(ok and (position .. " / " .. #A.drafts) or err)
 end)
 
-local function openTransfer(outgoing)
+local allowLegacy = false
+local function openTransfer(packet, info, legacy)
+    allowLegacy = legacy
     transfer:Show()
-    field:SetText(outgoing and A.export() or "")
-    if outgoing then
-        local info = "Ctrl+C   •   В очереди: " .. #A.outbox
-        if A.dropped > 0 then info = info .. "   •   Вытеснено: " .. A.dropped end
-        status:SetText(info)
-    else
-        status:SetText("Вставьте пакет из ассистента (Ctrl+V) и нажмите «Принять».")
-    end
+    field:SetText(packet or "")
+    status:SetText(info or "Вставьте результат (Ctrl+V) и нажмите «Принять».")
     field:SetFocus()
     field:HighlightText()
 end
 
+local selectedRow, followLatest = nil, true
+local pageStart, pageSize, entries = 1, 5, {}
+local detail = CreateFrame("ScrollingMessageFrame", nil, journal)
+detail:SetPoint("TOPLEFT", 18, -194)
+detail:SetPoint("BOTTOMRIGHT", -18, 147)
+detail:SetFontObject(ChatFontNormal)
+detail:SetJustifyH("LEFT")
+detail:SetFading(false)
+detail:EnableMouseWheel(true)
+detail:SetScript("OnMouseWheel", lines:GetScript("OnMouseWheel"))
+
+local function preview(s)
+    if #s <= 84 then return s end
+    local last = 85
+    while s:byte(last) >= 128 and s:byte(last) < 192 do last = last - 1 end
+    return s:sub(1, last - 1) .. "…"
+end
+
+local function renderJournal()
+    if followLatest then selectedRow = A.journal[#A.journal] end
+    local index
+    for i, row in ipairs(A.journal) do if row == selectedRow then index = i; break end end
+    if not index then selectedRow = nil end
+    pageStart = 1 + pageSize * math.floor((math.max(1, index or #A.journal) - 1) / pageSize)
+    for i, b in ipairs(entries) do
+        local row = A.journal[pageStart + i - 1]
+        if row then
+            local prefix = row == selectedRow and "> " or ""
+            b:SetText(prefix .. A.literal(preview("[" .. row.channel .. "] " .. row.author .. " · " .. row.text)))
+            b:Show()
+        else b:Hide() end
+    end
+    detail:Clear()
+    if selectedRow then
+        detail:AddMessage(A.literal(selectedRow.text))
+        if selectedRow.result then detail:AddMessage(A.literal(selectedRow.result)) end
+    else
+        detail:AddMessage(#A.journal == 0 and "Ожидание реплик игроков и NPC." or "Реплика для контекста не выбрана.")
+    end
+end
+
+local function choose(index)
+    selectedRow, followLatest = A.journal[index], false
+    renderJournal()
+end
+for i = 1, pageSize do
+    local offset = i - 1
+    entries[i] = button(journal, "", 14, 380 - 25 * offset, 532, function() choose(pageStart + offset) end)
+end
+button(journal, "<", 14, 249, 40, function() choose(math.max(1, pageStart - pageSize)) end)
+button(journal, ">", 58, 249, 40, function() choose(math.min(#A.journal, pageStart + pageSize)) end)
+button(journal, "Без контекста реплики", 105, 249, 195, function() choose(0) end)
+button(journal, "Последняя", 307, 249, 115, function() followLatest = true; renderJournal() end)
+
+label(journal, "Текст своей реплики", 18, -301)
+local ownText = edit(journal, 19, -321, 522, 24)
+ownText:SetMaxLetters(2048)
+local function request(op)
+    local packet, err = A.request(op, selectedRow, op == "draft" and ownText:GetText() or "")
+    openTransfer(packet, err or ("Ctrl+C · " .. A.operations[op] .. " · После сигнала вставьте результат."))
+end
+button(journal, "Перевести", 14, 59, 102, function() request("translate") end)
+button(journal, "Объяснить", 120, 59, 104, function() request("explain") end)
+button(journal, "Варианты ответа", 228, 59, 140, function() request("suggest") end)
+button(journal, "Своя реплика", 372, 59, 111, function() request("draft") end)
+button(journal, "Голос", 487, 59, 60, function() request("voice") end)
+button(journal, "Вставить результат", 14, 17, 151, function() openTransfer() end)
+button(journal, "Повторить запрос", 169, 17, 143, function()
+    openTransfer(A.lastRequest, A.lastRequest and "Ctrl+C · Повторная доставка запроса." or "Сначала выберите операцию.")
+end)
+button(journal, "Переводы", 316, 17, 108, function() renderChat(); chat:Show() end)
+button(journal, "Черновики", 428, 17, 119, function() draft:Show() end)
+
+local function openJournal()
+    renderJournal()
+    journal:Show()
+end
+
+local function legacyExport()
+    openTransfer(A.export(), "Ctrl+C · В очереди: " .. #A.outbox .. " · Вытеснено: " .. A.dropped, true)
+end
+
 local function receive()
-    local count, newDraft = A.import(field:GetText())
-    if not count then status:SetText("Некорректный пакет. Скопируйте результат в ассистенте."); return end
+    local packet = field:GetText()
+    if not allowLegacy and A.codec.readable(packet) and packet:sub(1, 6) == "FARP1;" then
+        status:SetText("Для ручного пакета FARP1 откройте /fairp legacyimport.")
+        return
+    end
+    local count, newDraft, err = A.import(packet)
+    if not count then status:SetText(err or "Некорректный пакет. Скопируйте результат в ассистенте."); return end
     renderChat()
+    renderJournal()
     if newDraft then
         position = 0
         showDraft(newDraft)
         draft:Show()
     end
-    if #A.history > 0 then chat:Show() end
+    if not newDraft and #A.history > 0 then chat:Show() end
     field:ClearFocus()
     transfer:Hide()
 end
 
-button(chat, "Экспорт", 187, 10, 78, function() openTransfer(true) end)
-button(chat, "Импорт", 269, 10, 78, function() openTransfer(false) end)
+button(chat, "Журнал", 187, 10, 78, openJournal)
+button(chat, "Импорт", 269, 10, 78, function() openTransfer() end)
 button(chat, "Реплика", 351, 10, 78, function() draft:Show() end)
 button(transfer, "Принять", 14, 10, 105, receive)
 field:SetScript("OnEnterPressed", receive)
@@ -152,15 +239,20 @@ field:SetScript("OnEnterPressed", receive)
 local events = CreateFrame("Frame")
 for event in pairs(A.events) do
     if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then
-        events:RegisterEvent(event)
+        pcall(events.RegisterEvent, events, event)
     end
 end
-events:SetScript("OnEvent", function(_, event, ...) A.capture(event, ...) end)
+events:SetScript("OnEvent", function(_, event, ...)
+    if A.capture(event, ...) and journal:IsShown() then renderJournal() end
+end)
 
 SLASH_FOREVERAIRP1 = "/fairp"
 SlashCmdList.FOREVERAIRP = function(arg)
-    if arg == "export" then openTransfer(true)
-    elseif arg == "import" then openTransfer(false)
+    if arg == "export" then renderJournal(); request("translate")
+    elseif arg == "legacy" then legacyExport()
+    elseif arg == "legacyimport" then openTransfer(nil, "Вставьте ручной пакет FARP1 и нажмите «Принять».", true)
+    elseif arg == "import" then openTransfer()
     elseif arg == "draft" then draft:Show()
-    else chat:Show() end
+    elseif arg == "history" then renderChat(); chat:Show()
+    else openJournal() end
 end

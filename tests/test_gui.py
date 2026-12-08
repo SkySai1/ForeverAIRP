@@ -27,7 +27,7 @@ class GuiTests(GuiCase):
     def test_draft_is_available_offline_and_can_be_copied_twice(self):
         self.app.values["base_url"].set("")
         self.app.editor.insert("1.0", "В путь!")
-        self.app.draft()
+        self.app.draft(original=True)
         self.finish_job()
         with patch.object(self.root, "clipboard_clear"), patch.object(self.root, "clipboard_append") as put:
             self.app.copy()
@@ -54,6 +54,19 @@ class GuiTests(GuiCase):
             self.app.translate()
         self.assertEqual([call.args[-1] for call in provider.complete.call_args_list], ["one", "two", "two"])
         self.assertEqual(self.app.outgoing.selection(), ("T-1", "T-2"))
+
+    def test_manual_outgoing_translation_uses_target_even_with_style_disabled(self):
+        self.app.values["server_model"].set("local")
+        self.app.values["draft_target"].set("fr")
+        self.app.editor.insert("1.0", "До завтра.")
+        provider = Mock()
+        provider.complete.return_value = json.dumps({"language": "ru", "text": "À demain."})
+        with patch.object(self.app, "_provider", return_value=provider):
+            self.app.draft()
+            self.finish_job()
+        self.assertIn("into fr", provider.complete.call_args.args[1])
+        row, = self.app.outputs.values()
+        self.assertEqual((row.text, row.language), ("À demain.", "fr"))
 
     def test_blocking_model_catalog_runs_off_tk_and_prevents_overlapping_jobs(self):
         release, started = threading.Event(), threading.Event()
@@ -147,7 +160,7 @@ class GuiTests(GuiCase):
             self.app.toggle_voice()
             self.wait_for(lambda: self.app.voice_stop is None)
         self.assertEqual(self.app.editor.get("1.0", "end-1c"), "Привет")
-        self.app.draft()
+        self.app.draft(original=True)
         self.finish_job()
         self.assertEqual(next(iter(self.app.outputs.values())).language, "ru")
 

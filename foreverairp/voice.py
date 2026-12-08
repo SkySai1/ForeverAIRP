@@ -110,45 +110,65 @@ def run_voice(settings, stopped, notify):
     recordings = queue.Queue(maxsize=3)
     capture = PushToTalk(sounddevice.RawInputStream)
 
+    def key_edge(pressed):
+        # Bind at the hotkey edge, before a queued capture can be overtaken by a new clipboard request.
+        keys.put((pressed, notify("press", None) if pressed else None))
+
     def listen():
         try:
-            watch_hotkey(settings.hotkey, stopped, keys.put, lambda: notify("ready", settings.hotkey))
+            watch_hotkey(settings.hotkey, stopped, key_edge, lambda: notify("ready", settings.hotkey))
         except Exception as exc:
             notify("error", str(exc))
         finally:
             keys.put(None)
 
+    def report_error(ticket, message):
+        if ticket is None:
+            notify("error", message)
+        else:
+            notify("voice_error", (ticket, message))
+
     def recognize():
         while not stopped.is_set():
             try:
-                pcm = recordings.get(timeout=0.1)
+                ticket, pcm = recordings.get(timeout=0.1)
             except queue.Empty:
                 continue
             try:
-                notify("transcript", recognizer.recognize(pcm, settings.source))
+                words = recognizer.recognize(pcm, settings.source)
+                if ticket is None:
+                    notify("transcript", words)
+                else:
+                    notify("voice_result", (ticket, words))
             except Exception as exc:
-                notify("error", f"Ошибка распознавания. {exc}")
+                report_error(ticket, f"Ошибка распознавания. {exc}")
 
     listener = threading.Thread(target=listen, daemon=True)
     asr = threading.Thread(target=recognize, daemon=True)
     listener.start()
     asr.start()
+    ticket = None
     try:
         while not stopped.is_set():
             edge = keys.get()
             if edge is None or stopped.is_set():
                 break
+            pressed, binding = edge
             try:
-                if edge:
+                if pressed and capture.stream is None:
+                    ticket = binding
                     capture.press()
-                else:
+                elif not pressed:
                     pcm = capture.release()
                     if pcm is not None:
-                        recordings.put_nowait(pcm)
+                        recordings.put_nowait((ticket, pcm))
+                    ticket = None
             except queue.Full:
-                notify("error", "Распознавание ещё занято. Повторите последнюю запись.")
+                report_error(ticket, "Распознавание ещё занято. Повторите последнюю запись.")
+                ticket = None
             except Exception as exc:
-                notify("error", f"Ошибка записи. {exc}")
+                report_error(ticket, f"Ошибка записи. {exc}")
+                ticket = None
     finally:
         stopped.set()
         capture.cancel()

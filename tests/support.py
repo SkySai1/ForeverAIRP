@@ -3,11 +3,12 @@ import time
 import tkinter as tk
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 from lupa.lua51 import LuaRuntime
 
 from foreverairp.gui import App
-from foreverairp.wire import Record, pack
+from foreverairp.wire import REQUEST_MARK, Record, Request, pack
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,11 @@ def draft(text="В путь!", id="draft"):
     return Record("D", id, "", "", "ru", text)
 
 
+def request(operation="translate", id="req", source_id="line", character="Руна-Forever", original="Lok'tar!"):
+    return Request(id, operation, source_id, character, "SAY" if source_id else "", "Thrall" if source_id else "",
+                   original if source_id else "", "*Набиваю трубку табаком.*" if operation == "draft" else "")
+
+
 class Game:
     def __init__(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
@@ -36,6 +42,7 @@ class Game:
             if line.endswith(".lua"):
                 self.lua.execute((ADDON / line).read_text(encoding="utf-8"), "ForeverAIRP", self.addon)
         self.chat = self.g.ForeverAIRPTranslations
+        self.journal = self.g.ForeverAIRPJournal
         self.drafts = self.g.ForeverAIRPDraft
         self.transfer = self.g.ForeverAIRPTransfer
         self.field = self.child(self.transfer, "EditBox")
@@ -53,12 +60,38 @@ class Game:
         self.g.SlashCmdList.FOREVERAIRP(argument)
 
     def receive(self, *rows):
-        self.command("import")
-        self.field.edit(self.field, pack(rows))
+        self.deliver(pack(rows))
+
+    def deliver(self, packet):
+        self.command("legacyimport" if packet.startswith("FARP1;") else "import")
+        self.field.edit(self.field, packet)
         self.click(self.transfer, "Принять")
 
     def capture(self, text="Hello", author="Jaina", event="CHAT_MSG_SAY"):
         self.g.dispatch(event, text, author)
+
+
+class MemoryClipboard:
+    def __init__(self):
+        self.version = 0
+        self.text = None
+
+    def put(self, text):
+        self.version += 1
+        self.text = text
+
+    def sequence(self):
+        return self.version
+
+    def read(self):
+        marked = isinstance(self.text, str) and self.text.startswith(REQUEST_MARK)
+        return self.version, self.text if marked else None
+
+    def replace(self, sequence, expected, result):
+        if self.version != sequence or self.text != expected:
+            return False
+        self.put(result)
+        return True
 
 
 class GuiCase(unittest.TestCase):
@@ -67,8 +100,10 @@ class GuiCase(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
         self.root = tk.Tk()
+        self.root.bell = Mock()
         self.root.withdraw()
-        self.app = App(self.root, self.directory)
+        self.clipboard = MemoryClipboard()
+        self.app = App(self.root, self.directory, clipboard=self.clipboard)
         self.root.update_idletasks()
         self.addCleanup(self.app.close)
 
