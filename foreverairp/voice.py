@@ -22,7 +22,7 @@ class LocalRecognizer:
     def load(cls, directory):
         path = Path(directory)
         if not directory or not all((path / name).is_file() for name in ("model.bin", "tokenizer.json")):
-            raise ValueError("Выберите локальную папку модели faster-whisper с model.bin и tokenizer.json.")
+            raise ValueError("Выберите локальную папку с model.bin и tokenizer.json или скачайте Whisper small во вкладке «Языки и ввод».")
         from faster_whisper import WhisperModel
 
         return cls(WhisperModel(str(path), device="cpu", compute_type="int8", local_files_only=True))

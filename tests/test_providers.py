@@ -40,19 +40,18 @@ class ProviderTests(unittest.TestCase):
 
     def test_http_errors_do_not_echo_keys_or_server_bodies(self):
         for code in (401, 403, 429, 500):
-            with self.subTest(code=code), patch("foreverairp.providers.build_opener") as opener:
-                opener.return_value.open.side_effect = HTTPError("http://server/v1", code, "", {}, io.BytesIO(b"private"))
+            with self.subTest(code=code), patch("foreverairp.providers.open_url") as http:
+                http.side_effect = HTTPError("http://server/v1", code, "", {}, io.BytesIO(b"private"))
                 with self.assertRaisesRegex(ValueError, str(code)) as error:
                     request("http://server/v1", token="secret")
                 self.assertNotIn("secret", str(error.exception))
                 self.assertNotIn("private", str(error.exception))
 
     def test_connection_errors_are_bounded_and_explained(self):
-        with patch("foreverairp.providers.build_opener") as opener:
-            opener.return_value.open.side_effect = URLError("unavailable")
+        with patch("foreverairp.providers.open_url", side_effect=URLError("unavailable")) as http:
             with self.assertRaisesRegex(ValueError, "соединение"):
                 request("http://server/v1")
-            self.assertLessEqual(opener.return_value.open.call_args.kwargs["timeout"], 60)
+            self.assertLessEqual(http.call_args.kwargs["timeout"], 60)
 
     def test_server_url_validation_is_specific_to_server_mode(self):
         for url in ("file:///tmp", "http://host:invalid/v1", "http://user:pass@host", "http://host/v1?x=y"):

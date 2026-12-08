@@ -3,10 +3,11 @@
 import queue
 import threading
 import tkinter as tk
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from tkinter import filedialog, ttk
 
+from .asr_model import download_asr_model
 from .intake import ChatLog, Inbox
 from .plan import PlanSession
 from .providers import ChatGPTPlan, CompatibleServer
@@ -44,6 +45,7 @@ class App:
         self.messages = queue.SimpleQueue()
         self.busy = False
         self.closing = threading.Event()
+        self.download_stop = None
         self.voice_stop = None
         self.log_stop = None
         self.transcript = None
@@ -157,20 +159,84 @@ class App:
         ttk.Separator(tab).grid(row=5, columnspan=3, sticky="ew", pady=12)
         self._entry(tab, 6, "Папка модели faster-whisper", "model_dir")
         self._button(tab, "Обзор…", lambda: self._browse("model_dir")).grid(row=6, column=2, padx=4)
-        ttk.Label(tab, text="Клавиша для записи").grid(row=7, column=0, sticky="w")
+        downloads = ttk.Frame(tab)
+        downloads.grid(row=7, column=1, columnspan=2, sticky="w", pady=(0, 6))
+        self.download_button = self._button(downloads, "Скачать Whisper small (486 МБ)", self.download_model)
+        self.download_button.grid(row=0, column=0)
+        self.download_progress = tk.StringVar(self.root)
+        ttk.Label(downloads, textvariable=self.download_progress).grid(row=0, column=1, padx=6)
+        self.cancel_download_button = self._button(downloads, "Отменить", self.cancel_download)
+        self.cancel_download_button.grid(row=0, column=2)
+        self.cancel_download_button.grid_remove()
+        ttk.Label(tab, text="Клавиша для записи").grid(row=8, column=0, sticky="w")
         ttk.Combobox(tab, values=HOTKEYS, state="readonly", textvariable=self.values["hotkey"],
-                     width=7).grid(row=7, column=1, sticky="w")
-        ttk.Separator(tab).grid(row=8, columnspan=3, sticky="ew", pady=12)
-        self._entry(tab, 9, "Журнал WoWChatLog.txt", "log_path")
-        self._button(tab, "Обзор…", lambda: self._browse("log_path")).grid(row=9, column=2, padx=4)
+                     width=7).grid(row=8, column=1, sticky="w")
+        ttk.Separator(tab).grid(row=9, columnspan=3, sticky="ew", pady=12)
+        self._entry(tab, 10, "Журнал WoWChatLog.txt", "log_path")
+        self._button(tab, "Обзор…", lambda: self._browse("log_path")).grid(row=10, column=2, padx=4)
         self.log_button = self._button(tab, "Читать новые строки", self.toggle_log)
-        self.log_button.grid(row=10, column=1, sticky="w")
+        self.log_button.grid(row=11, column=1, sticky="w")
 
     def _browse(self, name):
         path = (filedialog.askdirectory(parent=self.root) if name == "model_dir"
                 else filedialog.askopenfilename(parent=self.root, filetypes=[("Журнал чата", "*.txt"), ("Все файлы", "*")]))
         if path:
             self.values[name].set(path)
+
+    def cancel_download(self):
+        if self.download_stop is not None:
+            self.download_stop.set()
+            self.cancel_download_button.state(["disabled"])
+            self.download_progress.set("Отмена…")
+
+    def download_model(self):
+        if self.download_stop is not None:
+            return
+        previous = self.values["model_dir"].get()
+        stopped = self.download_stop = threading.Event()
+        self.download_button.state(["disabled"])
+        self.cancel_download_button.state(["!disabled"])
+        self.cancel_download_button.grid()
+        self.download_progress.set("Подготовка…")
+
+        def show_progress(percent):
+            if not stopped.is_set():
+                self.download_progress.set(f"{percent} %")
+
+        def finished(path, error):
+            self.download_stop = None
+            self.download_button.state(["!disabled"])
+            self.cancel_download_button.grid_remove()
+            self.download_progress.set("")
+            if stopped.is_set():
+                self.status.set("Скачивание модели отменено.")
+            elif error:
+                self.status.set(f"Не удалось скачать модель. {error}")
+            elif self.values["model_dir"].get() != previous:
+                self.status.set(f"Whisper small готова в {path}. В настройках выбрана другая папка.")
+            else:
+                self.values["model_dir"].set(str(path))
+                try:
+                    saved = Settings.load(self.settings_path)
+                    replace(saved, model_dir=str(path)).save(self.settings_path)
+                except (ValueError, OSError) as exc:
+                    self.status.set(f"Модель выбрана для этого сеанса. Не удалось сохранить путь. {exc}")
+                    return
+                if self.voice_stop is None:
+                    self.status.set("Whisper small готова. Можно включить микрофон.")
+                else:
+                    self.status.set("Whisper small готова. Для смены модели выключите и снова включите микрофон.")
+
+        def worker():
+            try:
+                path = download_asr_model(self.directory, stopped, lambda percent: self._post(show_progress, percent))
+            except Exception as exc:
+                self._post(finished, None, str(exc) or "Повторите скачивание.")
+            else:
+                self._post(finished, path, None)
+
+        # Allow cleanup of the partial file after the window closes.
+        threading.Thread(target=worker, daemon=False).start()
 
     def _load_key(self):
         url = self.values["base_url"].get().rstrip("/")
@@ -492,7 +558,7 @@ class App:
         if self.closing.is_set():
             return
         self.closing.set()
-        for event in (self.voice_stop, self.log_stop):
+        for event in (self.voice_stop, self.log_stop, self.download_stop):
             if event:
                 event.set()
         self.root.after_cancel(self.poll_id)

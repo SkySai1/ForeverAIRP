@@ -1,12 +1,12 @@
 import base64
 import hashlib
+import io
 import json
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import ProxyHandler, build_opener
@@ -165,9 +165,11 @@ class PlanTests(unittest.TestCase):
         now = int(time.time())
         claims = dict(iss=ISSUER, sub="subject", aud="client", iat=now, exp=now + 120, nonce="bound")
         token = jwt.encode(claims, key, algorithm="RS256", headers={"kid": "test-key"})
-        with patch("foreverairp.plan.jwt.PyJWKClient") as jwks:
-            jwks.return_value.get_signing_key_from_jwt.return_value = SimpleNamespace(key=key.public_key())
+        public = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+        payload = json.dumps({"keys": [{**public, "kid": "test-key", "use": "sig"}]}).encode()
+        with patch("foreverairp.plan.request", side_effect=lambda *a, **kw: io.BytesIO(payload)) as http:
             self.assertEqual(verify_identity(token, "client", "bound")["sub"], "subject")
+            http.assert_called_once_with(ISSUER + "/.well-known/jwks.json", timeout=10)
             for audience, nonce in [("different", "bound"), ("client", "other")]:
                 with self.subTest(audience=audience, nonce=nonce), self.assertRaises(ValueError):
                     verify_identity(token, audience, nonce)

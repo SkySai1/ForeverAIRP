@@ -3,15 +3,12 @@
 import json
 import time
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request
+
+from .network import open_url
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
-
-
-def request(url, *, token="", data=None, content_type="application/json", accept="application/json"):
+def request(url, *, token="", data=None, content_type="application/json", accept="application/json", timeout=45):
     headers = {"Accept": accept}
     if data is not None:
         headers["Content-Type"] = content_type
@@ -19,7 +16,7 @@ def request(url, *, token="", data=None, content_type="application/json", accept
         headers["Authorization"] = "Bearer " + token
     req = Request(url, headers=headers, data=data)
     try:
-        return build_opener(_NoRedirect()).open(req, timeout=45)
+        return open_url(req, timeout=timeout, follow_redirects=False)
     except HTTPError as exc:
         code = exc.code
         exc.close()
@@ -27,7 +24,7 @@ def request(url, *, token="", data=None, content_type="application/json", accept
                  429: "Достигнут лимит запросов или плана."}
         raise ValueError(f"Сервер вернул HTTP {code}. {hints.get(code, 'Проверьте настройки сервера.')}") from None
     except (TimeoutError, URLError, OSError) as exc:
-        raise ValueError("Не удалось подключиться к серверу. Проверьте адрес и соединение.") from exc
+        raise ValueError("Не удалось подключиться к серверу. Проверьте адрес, соединение и настройки прокси.") from exc
 
 
 def read_json(response):

@@ -30,8 +30,14 @@ def exchange(fields):
         return read_json(response)
 
 
+class _SigningKeys(jwt.PyJWKClient):
+    def fetch_data(self):
+        with request(self.uri, timeout=self.timeout) as response:
+            return read_json(response)
+
+
 def verify_identity(token, client_id, nonce):
-    jwks = jwt.PyJWKClient(ISSUER + "/.well-known/jwks.json", timeout=10)
+    jwks = _SigningKeys(ISSUER + "/.well-known/jwks.json", timeout=10, cache_jwk_set=False)
     try:
         header = jwt.get_unverified_header(token)
         if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str) or not header["kid"]:
