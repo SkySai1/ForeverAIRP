@@ -42,7 +42,7 @@ class ExchangeTests(GuiCase):
                 self.assertEqual((form["client_id"], form["code"]), (["issued-client"], ["test-code"]))
                 now = int(time.time())
                 token = jwt.encode(dict(iss=plan.ISSUER, sub="test-player", aud="issued-client",
-                                        iat=now + 3, nbf=now + 3, exp=now + 3600, nonce=authorization["nonce"][0]),
+                                        iat=now + 8, nbf=now + 8, exp=now + 3600, nonce=authorization["nonce"][0]),
                                    private_key, algorithm="RS256", headers={"kid": "new-key"})
                 data = dict(id_token=token, scope=plan.SCOPE, access_token="test-access", expires_in=3600)
             elif req.full_url == plan.ISSUER + "/.well-known/jwks.json":

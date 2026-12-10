@@ -57,7 +57,7 @@ Maintain at least five independent behavioural tests for each of the four core a
 | Addon — mode selection, session deletion and fixed window size | `test_sessions.ModeSelectionTests`, `test_sessions.SessionDeletionTests`, `test_sessions.FixedPanelSizeTests` |
 | Assistant — text and voice responses to a request | `test_pipelines.OutgoingPipelineTests`, `test_request_gui.VoiceRequestTests` |
 | Assistant — local translation read-aloud | `test_request_gui.SpeechTests` |
-| Windows executable — icon, sounds and voice libraries | `test_build.BuildScriptTests`, `test_build.ExecutableTests` |
+| Windows executable — standalone Tk startup, icon, sounds and voice libraries | `test_build.BuildScriptTests`, `test_build.StandaloneStartupTests`, `test_build.ExecutableTests` |
 | README language navigation | `test_localization.ManualTests` |
 | Addon interface languages | `test_localization.AddonLocaleTests`, `test_integration.ExchangeTests` |
 | Assistant interface languages | `test_localization.DesktopLocaleTests`, `test_build.ExecutableTests` |

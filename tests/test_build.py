@@ -35,6 +35,14 @@ class BuildScriptTests(unittest.TestCase):
         self.assertIn(b"PNG or ICO", result.stdout)
 
 
+@unittest.skipUnless(sys.platform == "win32" and EXE.is_file(), "Build the Windows EXE first")
+class StandaloneStartupTests(unittest.TestCase):
+    def test_copied_exe_opens_and_closes_without_python_or_tcl_on_path(self):
+        from tools.check_exe import check_exe
+
+        check_exe(EXE)
+
+
 @unittest.skipUnless(sys.platform == "win32" and EXE.is_file() and find_spec("PyInstaller"),
                      "Run with build/venv after building the EXE")
 class ExecutableTests(unittest.TestCase):

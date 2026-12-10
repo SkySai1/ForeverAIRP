@@ -23,7 +23,7 @@ AUTHORIZE = ISSUER + "/api/accounts/authorize"
 TOKEN_URL = ISSUER + "/api/accounts/oauth/token"
 SCOPE = "chatgpt.tokens.use.direct"
 NEW_CLIENT = "dynamic_agent_client"
-ID_TOKEN_CLOCK_TOLERANCE = 5
+ID_TOKEN_CLOCK_TOLERANCE = 30  # Seconds of skew between Windows and the OpenAI issuer.
 
 
 def exchange(fields):

@@ -41,19 +41,22 @@ try {
 
     $staging = Join-Path $buildDir 'bundle'
     $options = @(
-        '--onefile', '--windowed', '--noupx', '--name', 'ForeverAIRP',
+        '--clean', '--onefile', '--windowed', '--noupx', '--name', 'ForeverAIRP',
         '--icon', $icon.FullName, '--paths', $PSScriptRoot,
         '--collect-data', 'foreverairp', '--collect-data', 'faster_whisper',
         '--collect-binaries', 'ctranslate2',
         '--specpath', $buildDir, '--workpath', (Join-Path $buildDir 'pyinstaller'),
         '--distpath', $staging, (Join-Path $PSScriptRoot 'foreverairp\__main__.py')
     )
-    & $python -m PyInstaller @options
+    & $python (Join-Path $PSScriptRoot 'tools\freeze.py') @options
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed to build ForeverAIRP.' }
+
+    $built = Join-Path $staging 'ForeverAIRP.exe'
+    & $python (Join-Path $PSScriptRoot 'tools\check_exe.py') $built
+    if ($LASTEXITCODE -ne 0) { throw 'The standalone ForeverAIRP startup check failed.' }
 
     $dist = New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'dist')
     $exe = Join-Path $dist.FullName 'ForeverAIRP.exe'
-    $built = Join-Path $staging 'ForeverAIRP.exe'
     if ([IO.File]::Exists($exe)) {
         [IO.File]::Replace($built, $exe, [System.Management.Automation.Language.NullString]::Value)
     } else {

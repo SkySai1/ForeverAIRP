@@ -46,11 +46,13 @@ class IdentityVerificationTests(unittest.TestCase):
             return verify_identity(token, "issued-client", "attempt-nonce")
 
     def test_new_id_token_survives_small_difference_between_issuer_and_windows_time(self):
-        token = self.token(iat=self.now + 3, nbf=self.now + 3)
-        self.assertEqual(self.verify(token)["sub"], "test-subject")
+        for seconds_ahead in (3, 8, 30):
+            with self.subTest(seconds_ahead=seconds_ahead):
+                token = self.token(iat=self.now + seconds_ahead, nbf=self.now + seconds_ahead)
+                self.assertEqual(self.verify(token)["sub"], "test-subject")
 
     def test_clock_outside_tolerance_and_expired_identity_remain_rejected(self):
-        for claim in ({"iat": self.now + 90}, {"nbf": self.now + 90}, {"exp": self.now - 90}):
+        for claim in ({"iat": self.now + 31}, {"nbf": self.now + 31}, {"exp": self.now - 31}):
             with self.subTest(claim=claim), self.assertRaisesRegex(ValueError, "clock"):
                 self.verify(self.token(**claim))
 
