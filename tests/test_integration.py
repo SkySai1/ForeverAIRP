@@ -24,7 +24,7 @@ class ExchangeTests(GuiCase):
         event = {"type": "response.output_text.delta", "delta": json.dumps(answer)}
         stream = b"data: " + json.dumps(event).encode() + b'\n\ndata: {"type":"response.completed"}\n\n'
         with patch("foreverairp.providers.open_url", return_value=io.BytesIO(stream)) as http:
-            self.clipboard.put(game.source.text)
+            self.clipboard.put(game.technical.text)
             self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
 
         payload = json.loads(http.call_args.args[0].data)
@@ -98,8 +98,8 @@ class ExchangeTests(GuiCase):
         game.capture("For Azeroth!", "Ира", "CHAT_MSG_GUILD")
         game.pen()
         game.click(game.panel, "Перевести")
-        query = Request.parse(game.source.text)
-        self.clipboard.put(game.source.text)
+        query = Request.parse(game.technical.text)
+        self.clipboard.put(game.technical.text)
         self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
         self.assertEqual(len(self.app.outputs), 1, self.app.status.get())
         game.deliver(self.clipboard.text)
@@ -127,14 +127,55 @@ class ExchangeTests(GuiCase):
         self.assertEqual([req["messages"][1]["role"] for _, req in requests], ["user", "user"])
         outgoing = json.loads(requests[1][1]["messages"][1]["content"])
         self.assertEqual((outgoing["utterance"], outgoing["selected"]["author"]), ("*Набиваю трубку табаком.*", "Ира"))
-        self.assertEqual(self.root.bell.call_count, 2)
+        self.assertEqual(self.heard(), ["received", "ready"] * 2)
+
+    def test_only_enabled_session_history_and_staged_reply_reach_the_model(self):
+        def respond(_, content):
+            return {"language": "en", "translation": "Перевод", "reply": "AI suggestion.",
+                    "reply_translation": "Предложение ИИ."}
+
+        calls = self.connect_server(respond)
+        game = Game()
+        share = game.g.ForeverAIRPShareHistory
+
+        def send_packet():
+            self.clipboard.put(game.technical.text)
+            self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
+            game.deliver(self.clipboard.text)
+            return json.loads(calls[-1][1]["messages"][1]["content"])
+
+        game.capture("Tea?", "Страж", "CHAT_MSG_MONSTER_SAY")
+        game.pen()
+        game.click(game.panel, "Ответить")
+        self.assertEqual(send_packet()["history"], [])
+        game.reply.edit(game.reply, "Yes, with honey.")
+        game.click(game.panel, "Отправить в чат")
+        self.assertEqual((game.g.activeChat.text, game.g.sent), ("Yes, with honey.", 0))
+        game.reply.edit(game.reply, "An unsent change")
+        game.capture("Which honey?", "Бармен", "CHAT_MSG_SAY")
+        game.pen()
+        share.fire(share, "OnClick")
+        game.click(game.panel, "Ответить")
+        context = send_packet()
+        self.assertEqual(context["history"], [{"author": "Страж", "text": "Tea?"},
+                                              {"author": context["character"], "text": "Yes, with honey."}])
+        self.assertEqual(context["selected"]["author"], "Бармен")
+        share.fire(share, "OnClick")
+        self.assertEqual(send_packet()["history"], [])
+        game.click(game.panel, "+")
+        game.capture("More tea?", "Страж", "CHAT_MSG_MONSTER_SAY")
+        game.pen()
+        share.fire(share, "OnClick")
+        game.click(game.panel, "Ответить")
+        self.assertEqual(send_packet()["history"], [])
 
     def test_chat_pencil_to_http_plain_and_rp_replies_and_manual_chat_paste(self):
         def respond(instruction, payload):
             self.assertEqual(payload["selected"]["text"], "Tea?")
             self.assertEqual(payload["character"], "Руна Ветролист (EU)")
             reply = "*Raises a cup.*" if "royal court" in instruction else "Yes, please."
-            return {"language": "en", "translation": "Чаю?", "reply": reply}
+            translated = "*Поднимает чашку.*" if "royal court" in instruction else "Да, пожалуйста."
+            return {"language": "en", "translation": "Чаю?", "reply": reply, "reply_translation": translated}
 
         calls = self.connect_server(respond)
         self.app.values["rp_prompt"].set("Speak as at the royal court.")
@@ -142,15 +183,17 @@ class ExchangeTests(GuiCase):
         game.capture("Tea?", "Страж", "CHAT_MSG_MONSTER_SAY")
         game.capture("Next!", "Капитан", "CHAT_MSG_YELL")
         game.pen(1)
-        for label, expected in (("Ответить", "Yes, please."), ("Ответить RP", "*Raises a cup.*")):
+        for label, expected, meaning in (("Ответить", "Yes, please.", "Да, пожалуйста."),
+                                         ("Ответить RP", "*Raises a cup.*", "*Поднимает чашку.*")):
             game.click(game.panel, label)
-            self.assertTrue(game.source.focus and game.source.highlight)
-            packet = game.source.text
+            self.assertTrue(game.technical.focus and game.technical.highlight)
+            packet = game.technical.text
             for _ in range(2):
                 self.clipboard.put(packet)
                 self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
                 game.translation.edit(game.translation, self.clipboard.text)
-                self.assertEqual((game.translation.text, game.reply.text), ("Чаю?", expected))
+                self.assertEqual((game.translation.text, game.reply.text, game.reply_translation.text),
+                                 ("Чаю?", expected, meaning))
                 self.assertTrue(game.reply.focus and game.reply.highlight)
             self.assertIsNone(game.g.activeChat)
         self.assertEqual(len(calls), 2)
@@ -159,3 +202,79 @@ class ExchangeTests(GuiCase):
         game.g.ChatFrameUtil.OpenChat("", game.g.DEFAULT_CHAT_FRAME)
         game.g.activeChat.Insert(game.g.activeChat, self.clipboard.text)
         self.assertEqual((game.g.activeChat.text, game.g.sent), ("*Raises a cup.*", 0))
+
+    def test_edited_reply_returns_from_http_to_its_own_field_and_chat_uses_the_edit(self):
+        def respond(_, content):
+            if "utterance" in content:
+                return {"language": "en", "text": "Только воду, пожалуйста."}
+            return {"language": "en", "translation": "Чаю?", "reply": "With lemon.", "reply_translation": "С лимоном."}
+
+        calls = self.connect_server(respond)
+        game = Game()
+        game.capture("Tea?", "Страж", "CHAT_MSG_MONSTER_SAY")
+        game.pen()
+        game.click(game.panel, "Ответить RP")
+
+        def exchange():
+            game_packet = game.technical.text
+            self.clipboard.put(game_packet)
+            self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
+            game.technical.edit(game.technical, self.clipboard.text)
+
+        exchange()
+        self.assertEqual(game.reply_translation.text, "С лимоном.")
+        game.reply.edit(game.reply, "Just water, please.")
+        self.assertEqual(game.reply_translation.text, "")
+        game.click(game.panel, "Перевести ответ")
+        for _ in range(2):
+            exchange()
+        self.assertEqual(len(calls), 2)
+        user_data = json.loads(calls[1][1]["messages"][1]["content"])
+        self.assertEqual((user_data["selected"]["text"], user_data["utterance"]), ("Tea?", "Just water, please."))
+        self.assertEqual((game.translation.text, game.reply_translation.text), ("Чаю?", "Только воду, пожалуйста."))
+        game.click(game.panel, "Отправить в чат")
+        self.assertEqual((game.g.activeChat.text, game.g.sent), ("Just water, please.", 0))
+
+    def test_standalone_composition_goes_through_clipboard_http_and_back_into_the_same_window(self):
+        def respond(_, content):
+            text = "Asseyez-vous près du feu." if content["utterance"] == "Садитесь у огня." else "Je vais chercher du thé."
+            return {"language": "ru", "text": text}
+
+        calls = self.connect_server(respond)
+        self.app.values["target"].set("de")
+        self.app.values["draft_target"].set("fr")
+        self.app.values["rp"].set(False)
+        game = Game()
+        game.g.ForeverAIRPMinimapButton.fire(game.g.ForeverAIRPMinimapButton, "OnClick", "LeftButton")
+        game.click(game.panel, "Своя реплика")
+
+        def exchange(text):
+            game.source.edit(game.source, text)
+            game.click(game.panel, "Перевести")
+            self.clipboard.put(game.technical.text)
+            self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
+            game.technical.edit(game.technical, self.clipboard.text)
+
+        exchange("Садитесь у огня.")
+        self.assertEqual((game.source.text, game.translation.text), ("Садитесь у огня.", "Asseyez-vous près du feu."))
+        first = calls[0][1]["messages"]
+        self.assertEqual(first[1]["role"], "user")
+        self.assertNotIn("Садитесь", first[0]["content"])
+        self.assertIn("into fr", first[0]["content"])
+        self.assertNotIn("in-character", first[0]["content"])
+        user = json.loads(first[1]["content"])
+        self.assertEqual((user["utterance"], user["history"]), ("Садитесь у огня.", []))
+        self.assertNotIn("selected", user)
+        self.assertFalse(game.drafts.shown or game.journal.shown or game.transfer.shown)
+        self.assertIsNone(game.g.activeChat)
+        game.translation.edit(game.translation, "Venez près du feu.")
+        game.click(game.panel, "Отправить в чат")
+        self.assertEqual((game.g.activeChat.text, game.g.sent), ("Venez près du feu.", 0))
+        game.click(game.panel, "Написать ещё")
+        game.g.ForeverAIRPShareHistory.fire(game.g.ForeverAIRPShareHistory, "OnClick")
+        exchange("Я принесу чай.")
+        self.assertEqual(game.translation.text, "Je vais chercher du thé.")
+        second = json.loads(calls[1][1]["messages"][1]["content"])
+        self.assertEqual(second["history"], [{"author": user["character"], "text": "Venez près du feu."}])
+        self.assertNotIn("selected", second)
+        self.assertEqual(self.heard(), ["received", "ready"] * 2)

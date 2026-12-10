@@ -120,14 +120,18 @@ button(draft, "Вставить в чат", 105, 10, 155, function()
     page:SetText(ok and (position .. " / " .. #A.drafts) or err)
 end)
 
-local allowLegacy = false
-local function openTransfer(packet, info, legacy)
-    allowLegacy = legacy
+local allowLegacy, receiveOnPaste = false, false
+local function openTransfer(packet, info, legacy, immediate)
+    allowLegacy, receiveOnPaste = legacy, immediate
     transfer:Show()
     field:SetText(packet or "")
     status:SetText(info or "Вставьте результат (Ctrl+V) и нажмите «Принять».")
     field:SetFocus()
     field:HighlightText()
+end
+
+function A.openResultTransfer()
+    openTransfer(nil, "Вставьте результат из ассистента (Ctrl+V).", false, true)
 end
 
 local selectedRow, followLatest = nil, true
@@ -237,7 +241,12 @@ end
 
 local function receive()
     local count, err = A.receivePacket(field:GetText(), allowLegacy)
-    if not count then status:SetText(err); return end
+    if not count then
+        status:SetText(err)
+        field:SetFocus()
+        field:HighlightText()
+        return
+    end
     field:ClearFocus()
     transfer:Hide()
 end
@@ -247,6 +256,9 @@ button(chat, "Импорт", 269, 10, 78, function() openTransfer() end)
 button(chat, "Реплика", 351, 10, 78, function() draft:Show() end)
 button(transfer, "Принять", 14, 10, 105, receive)
 field:SetScript("OnEnterPressed", receive)
+field:SetScript("OnTextChanged", function(_, userInput)
+    if receiveOnPaste and userInput then receive() end
+end)
 
 SLASH_FOREVERAIRP1 = "/fairp"
 SlashCmdList.FOREVERAIRP = function(arg)

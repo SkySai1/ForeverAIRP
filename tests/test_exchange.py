@@ -76,7 +76,7 @@ class CorrelationTests(unittest.TestCase):
         self.game = Game()
         self.game.capture("Hello")
         self.game.command("export")
-        self.request = Request.parse(self.game.source.text)
+        self.request = Request.parse(self.game.technical.text)
         self.result = Result(self.request.id, "translate", self.request.source_id, "en", ("Привет",))
         self.receive = self.game.addon["import"]
 
@@ -141,7 +141,7 @@ class CorrelationTests(unittest.TestCase):
         self.game.deliver(self.result.packet())
         self.assertEqual(self.game.addon.history[1].author, "Jaina")
         self.game.command("export")
-        self.assertEqual(Request.parse(self.game.source.text).original, "120")
+        self.assertEqual(Request.parse(self.game.technical.text).original, "120")
 
     def test_legacy_client_chat_functions_insert_without_sending(self):
         self.game.lua.execute("ChatEdit_GetActiveWindow = ChatFrameUtil.GetActiveWindow; "
@@ -191,10 +191,13 @@ class PacketTests(unittest.TestCase):
             with self.subTest(texts=texts), self.assertRaises(ValueError):
                 replace(row, texts=texts).packet()
 
-    def test_combined_results_require_two_bounded_fields_in_order(self):
+    def test_combined_results_accept_legacy_pair_and_three_bounded_fields_in_order(self):
         for operation in ("reply", "reply_rp"):
             result = Result("q", operation, "s", "en", ("я" * 1024, "Ответ"))
             self.assertEqual(Result.parse(result.packet()), result)
-            for texts in (("x",), ("x", "y", "z"), ("x", " "), ("x", "я" * 1025)):
+            extended = replace(result, texts=(*result.texts, "Перевод ответа"))
+            self.assertEqual(Result.parse(extended.packet()), extended)
+            for texts in (("x",), ("x", "y", "z", "w"), ("x", " "), ("x", "я" * 1025),
+                          ("x", "y", " "), ("x", "y", "я" * 1025)):
                 with self.subTest(operation=operation, count=len(texts)), self.assertRaises(ValueError):
                     replace(result, texts=texts).packet()

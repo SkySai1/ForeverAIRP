@@ -4,7 +4,10 @@
 ## Version: 0.1.0
 ## SavedVariablesPerCharacter: ForeverAIRPDB
 Core.lua
+Sessions.lua
 Exchange.lua
 Windows.lua
+PanelLayout.lua
 Panel.lua
+Settings.lua
 Chat.lua

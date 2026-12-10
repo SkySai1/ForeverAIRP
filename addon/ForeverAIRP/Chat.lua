@@ -1,6 +1,6 @@
 local _, A = ...
 local prefix = "addon:ForeverAIRP:"
-local pen = "|h|T" .. A.quill .. ":14:14|t|h"
+local pen = "|h|TInterface\\AddOns\\ForeverAIRP\\Media\\Pencil:14:14|t|h"
 
 local function decorate(frame, event, text, ...)
     local row = A.captureForFrame(frame, event, text, ...)

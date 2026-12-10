@@ -3,8 +3,19 @@
 import ctypes
 import hashlib
 from ctypes import wintypes
+from pathlib import Path
 
 from .settings import HOTKEYS, write_atomic
+
+
+def play_cue(name):
+    """Play one bundled cue on the notification worker."""
+    try:
+        import winsound
+        path = Path(__file__).with_name("sounds") / (name + ".wav")
+        winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_NODEFAULT)
+    except (ImportError, OSError, RuntimeError):
+        pass  # The clipboard and the visual status also work without an audio device.
 
 
 def read_secret(path):

@@ -162,6 +162,76 @@ class TranslatedReplyTests(PipelineCase):
         self.provider.complete.assert_not_called()
 
 
+class ReplyTranslationTests(PipelineCase):
+    def setUp(self):
+        super().setUp()
+        self.query = replace(request("reply"), session_id="tab", session_version=2)
+        self.answer = {"language": "orc", "translation": "Победы!", "reply": "*Hebt die Hand.*",
+                       "reply_translation": "*Поднимает руку.*"}
+        self.provider.complete.return_value = json.dumps(self.answer)
+
+    def test_one_call_translates_the_exact_plain_or_rp_suggestion_for_the_reader(self):
+        for op in ("reply", "reply_rp"):
+            query = replace(self.query, operation=op)
+            row = self.service.respond(query, self.profile, [])
+            self.assertEqual(row.texts, ("Победы!", "*Hebt die Hand.*", "*Поднимает руку.*"))
+            self.assertEqual(Result.parse(row.packet()).check_request(query), row)
+            instruction = self.provider.complete.call_args.args[1]
+            self.assertIn("exact proposed reply into ru", instruction)
+            self.assertIn("in de", instruction)
+        self.assertEqual(self.provider.complete.call_count, 2)
+
+    def test_same_language_preserves_the_reply_verbatim_without_a_second_paraphrase(self):
+        service = Translator(self.provider, replace(self.settings, target="de", draft_target="DE"))
+        answer = dict(self.answer, translation="Sieg!", reply="*Nickt.*")
+        del answer["reply_translation"]
+        self.provider.complete.return_value = json.dumps(answer)
+        self.assertEqual(service.respond(self.query, self.profile, []).texts, ("Sieg!", "*Nickt.*", "*Nickt.*"))
+        self.assertNotIn("reply_translation", self.provider.complete.call_args.args[1])
+        self.provider.complete.assert_called_once()
+
+    def test_missing_empty_nontext_or_oversize_translation_can_be_retried(self):
+        for value in (None, " ", 12, "я" * 1025):
+            payload = dict(self.answer, reply_translation=value)
+            if value is None:
+                del payload["reply_translation"]
+            self.provider.complete.return_value = json.dumps(payload)
+            with self.subTest(value=type(value)), self.assertRaises(ValueError):
+                self.service.respond(self.query, self.profile, [])
+        self.provider.complete.return_value = json.dumps(dict(self.answer, reply_translation="я" * 1024))
+        self.assertEqual(len(self.service.respond(self.query, self.profile, []).texts[2].encode()), 2048)
+
+    def test_pre_session_and_s1_clients_receive_the_original_two_field_result(self):
+        self.provider.complete.return_value = '{"language":"orc","translation":"Победы!","reply":"Auch dir!"}'
+        for query in (request("reply"), replace(self.query, session_version=1)):
+            self.assertEqual(self.service.respond(query, self.profile, []).texts, ("Победы!", "Auch dir!"))
+            self.assertNotIn("reply_translation", self.provider.complete.call_args.args[1])
+
+    def test_edited_reply_is_the_only_translation_subject_and_style_stays_out_of_the_prompt(self):
+        service = Translator(self.provider, replace(self.settings, source="zh", target="it"))
+        query = replace(self.query, operation="translate_reply", body='*Nods* | "Yes, captain."')
+        self.provider.complete.return_value = '{"language":"en","text":"*Annuisce* Sì, capitano."}'
+        row = service.respond(query, self.profile, [])
+        self.assertEqual((row.texts, row.language), (("*Annuisce* Sì, capitano.",), "it"))
+        _, instruction, payload = self.provider.complete.call_args.args
+        self.assertIn("Detect", instruction)
+        self.assertIn("utterance is the input", instruction)
+        self.assertIn("into it", instruction)
+        self.assertNotIn(self.profile.style, instruction)
+        self.assertNotIn(query.body, instruction)
+        self.assertEqual((json.loads(payload)["utterance"], json.loads(payload)["selected"]["text"]),
+                         (query.body, query.original))
+
+    def test_edit_operation_requires_selected_line_and_one_bounded_utterance(self):
+        query = replace(self.query, operation="translate_reply", body="🍃" * 512)
+        self.assertEqual(type(query).parse(query.packet()), query)
+        for invalid in (replace(query, source_id=""), replace(query, body=""), replace(query, body=query.body + "!"),
+                        replace(query, body="a\nb"), replace(query, session_version=3)):
+            with self.assertRaises(ValueError):
+                self.service.respond(invalid, self.profile, [])
+        self.provider.complete.assert_not_called()
+
+
 class OutgoingPipelineTests(PipelineCase):
     def setUp(self):
         super().setUp()

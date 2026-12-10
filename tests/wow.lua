@@ -14,10 +14,10 @@ function GetCurrentRegionName() return "EU" end
 C_EventUtils = {IsEventValid = function(event) return event ~= "CHAT_MSG_INSTANCE_CHAT_LEADER" end}
 
 local widget = {}
-for _, method in ipairs({"SetBackdrop", "SetClampedToScreen", "SetMovable", "SetBackdropColor",
+for _, method in ipairs({"SetBackdrop", "SetClampedToScreen", "SetMovable", "SetBackdropBorderColor",
     "EnableMouse", "RegisterForDrag", "SetAutoFocus", "SetUserPlaced", "SetWordWrap", "SetHitRectInsets",
     "SetFontObject", "SetFrameStrata", "SetMaxLetters", "SetJustifyH", "SetFading",
-    "SetMaxLines", "EnableMouseWheel", "SetMultiLine", "SetHighlightTexture", "SetOwner"}) do
+    "SetMaxLines", "EnableMouseWheel", "SetHighlightTexture", "SetOwner", "RegisterForClicks"}) do
     widget[method] = function() end
 end
 function CreateFrame(kind, name, parent, template)
@@ -30,6 +30,14 @@ function CreateFrame(kind, name, parent, template)
     return f
 end
 function widget:CreateFontString() return CreateFrame("FontString", nil, self) end
+function widget:SetFontString(label) self.fontString = label end
+function widget:SetTextColor(...) self.textColor = {...} end
+function widget:SetColorTexture(...) self.color = {...} end
+function widget:SetBackdropColor(...) self.bgColor = {...} end
+function widget:SetMultiLine(value) self.multiline = value end
+function widget:SetAllPoints(target) self.allPoints = target or self.parent end
+function widget:LockHighlight() self.locked = true end
+function widget:UnlockHighlight() self.locked = false end
 function widget:GetParent() return self.parent end
 function widget:CreateTexture() return CreateFrame("Texture", nil, self) end
 function widget:SetTexture(path) self.texture = path end
@@ -44,6 +52,10 @@ function widget:StopMovingOrSizing() self.moving = false end
 function widget:SetSize(w, h) self.width, self.height = w, h end
 function widget:SetHeight(h) self.height = h end
 function widget:GetHeight() return self.height or 40 end
+function widget:GetWidth() return self.width or 40 end
+function widget:GetCenter() return self.cx, self.cy end
+function widget:GetEffectiveScale() return self.scale or 1 end
+function GetCursorPosition() return cursorX or 0, cursorY or 0 end
 function widget:SetScrollChild(field) self.scrollChild = field end
 function widget:SetVerticalScroll(offset) self.scroll = offset end
 function widget:GetVerticalScroll() return self.scroll or 0 end
@@ -53,6 +65,10 @@ function widget:GetChecked() return self.checked end
 function widget:Enable() self.enabled = true end
 function widget:Disable() self.enabled = false end
 function widget:SetScript(event, handler) self.hooks[event] = handler end
+function widget:HookScript(event, handler)
+    local old = self.hooks[event]
+    self.hooks[event] = function(...) if old then old(...) end; handler(...) end
+end
 function widget:GetScript(event) return self.hooks[event] end
 function widget:RegisterEvent(event)
     assert(C_EventUtils.IsEventValid(event))
@@ -66,7 +82,11 @@ function widget:fire(event, ...)
     end
     if self.hooks[event] then self.hooks[event](self, ...) end
 end
-function widget:SetText(text) self.text, self.highlight = text, false; self:fire("OnTextChanged", false) end
+function widget:SetText(text)
+    self.text, self.highlight = text, false
+    if self.fontString then self.fontString:SetText(text) end
+    self:fire("OnTextChanged", false)
+end
 function widget:GetText() return self.text end
 function widget:edit(text) self.text, self.highlight = text, false; self:fire("OnTextChanged", true) end
 function widget:Show() if not self.shown then self.shown = true; self:fire("OnShow") end end
@@ -97,6 +117,8 @@ function dispatchEvent(event, ...)
 end
 UIParent = CreateFrame("Frame", "UIParent")
 Minimap = CreateFrame("Frame", "Minimap", UIParent)
+Minimap:SetSize(140, 140)
+Minimap.cx, Minimap.cy = 100, 100
 GameTooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent)
 DEFAULT_CHAT_FRAME = CreateFrame("ScrollingMessageFrame", "ChatFrame1", UIParent)
 CreateFrame("ScrollingMessageFrame", "ChatFrame2", UIParent)
@@ -130,10 +152,18 @@ function clickMessage(frame, index)
     local link = assert(text:match("|H(addon:ForeverAIRP:[^|]+)|h"), "Missing pen link")
     SetItemRef(link, text, "LeftButton", frame)
 end
-function child(parent, kind, text)
+local function findChild(parent, kind, text)
     for _, f in ipairs(parent.children) do
         if f.kind == kind and (not text or f.text == text) then return f end
     end
+    for _, f in ipairs(parent.children) do
+        local found = findChild(f, kind, text)
+        if found then return found end
+    end
+end
+function child(parent, kind, text)
+    local found = findChild(parent, kind, text)
+    if found then return found end
     error("Widget not found: " .. kind .. " " .. tostring(text))
 end
 

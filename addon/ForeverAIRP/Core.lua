@@ -217,8 +217,9 @@ function A.import(packet)
     return count, newParts > 0 and math.max(1, #A.drafts - newParts + 1) or nil
 end
 
-function A.insertDraft(text)
+function A.insertDraft(text, requireEmpty)
     if not readable(text) or not hasText(text) then return nil, "Выберите реплику." end
+    if not validUTF8(text) or text:find("[%z\1-\31\127]") then return nil, "Ответ должен помещаться в одну строку." end
     if text:match("^%s*/") then return nil, "Реплика начинается с команды. Отредактируйте её." end
     local plain = A.literal(text)
     local getActive = ChatFrameUtil and ChatFrameUtil.GetActiveWindow or ChatEdit_GetActiveWindow
@@ -232,13 +233,25 @@ function A.insertDraft(text)
         current = box:GetText()
         if not readable(current) then return nil, "Текст поля чата недоступен." end
     end
+    if requireEmpty and current ~= "" then return nil, "Сначала отправьте или освободите поле чата." end
     if current:match("^%s*/") or #current + #plain > 255 then
         return nil, "Проверьте содержимое поля чата и длину реплики (255 байт)."
     end
     if box then
         box:Insert(plain)
+        box:SetFocus()
     else
         openChat(plain, SELECTED_CHAT_FRAME or DEFAULT_CHAT_FRAME)
     end
     return true
+end
+
+function A.insertReplyPart(text, index, requireEmpty)
+    if not readable(text) or #text > 2048 or not validUTF8(text) or text:find("[%z\1-\31\127]") then
+        return nil, "Ответ должен быть одной строкой до 2048 байт."
+    end
+    local parts = #A.literal(text) > 255 and splitDraft(text) or {text}
+    local ok, err = A.insertDraft(parts[index], requireEmpty or #parts > 1)
+    if not ok then return nil, err end
+    return #parts
 end

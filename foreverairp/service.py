@@ -15,7 +15,8 @@ class Translator:
         self.settings = settings
         self.model = settings.server_model if settings.provider == "server" else settings.plan_model
 
-    def _generate(self, text, source, target, style=None, *, operation="translate", contextual=False):
+    def _generate(self, text, source, target, style=None, *, operation="translate", contextual=False,
+                  include_reply_translation=False):
         if not self.model.strip():
             raise ValueError("Выберите модель во вкладке подключения.")
         language_tag(source, auto=True)
@@ -27,9 +28,13 @@ class Translator:
             task = (f"Translate the selected dialogue into {target}. "
                     f"Write one short {kind} reply to that dialogue in {reply_language}.")
             output = '"translation" (translated dialogue) and "reply" (proposed response), both strings.'
+            if include_reply_translation and reply_language.lower() != target.lower():
+                task += f" Translate that exact proposed reply into {target}, preserving its voice and emotes."
+                output = '"translation", "reply" and "reply_translation" (translation of the reply), all strings.'
         else:
             action = {
                 "translate": "Translate the selected dialogue",
+                "translate_reply": "Translate the player's edited reply faithfully, preserving its wording and emotes",
                 "draft": "Translate the player's own utterance",
                 "voice": "Translate the player's transcribed utterance",
                 "explain": "Explain the expressions and game terms in the selected dialogue using its context. Write the explanation",
@@ -43,7 +48,7 @@ class Translator:
             f'Return only a JSON object with "language" (source language tag) and {output} '
         )
         if contextual:
-            focus = "utterance" if operation in {"voice", "draft"} else "selected.text"
+            focus = "utterance" if operation in {"voice", "draft", "translate_reply"} else "selected.text"
             instruction += (
                 f"The JSON field {focus} is the input for this operation and source language detection. "
                 "Use the selected line, prior dialogue, biography, lore and glossary as context. "
@@ -57,6 +62,9 @@ class Translator:
             data = json.loads(answer)
             if operation in REPLY_OPERATIONS:
                 values = [data["translation"], data["reply"]]
+                if include_reply_translation:
+                    same_language = reply_language.lower() == target.lower()
+                    values.append(data["reply"] if same_language else data["reply_translation"])
             elif operation == "suggest":
                 values = data["options"]
                 if not isinstance(values, list) or len(values) != 3:
@@ -94,7 +102,7 @@ class Translator:
 
     def respond(self, request, profile, history, transcript=None):
         request.packet()
-        source = self.settings.source
+        source = "auto" if request.operation == "translate_reply" else self.settings.source
         utterance = request.body
         if request.operation == "voice":
             if not transcript:
@@ -117,7 +125,8 @@ class Translator:
         if utterance:
             content["utterance"] = utterance
         texts, detected = self._generate(json.dumps(content, ensure_ascii=False), source, target, style,
-                                         operation=request.operation, contextual=True)
+                                         operation=request.operation, contextual=True,
+                                         include_reply_translation=request.session_version == 2)
         incoming = request.operation == "translate" or request.operation in REPLY_OPERATIONS
         result = Result(request.id, request.operation, request.source_id, detected if incoming else target, texts)
         result.packet()

@@ -1,13 +1,16 @@
 import json
+import struct
 import sys
 import threading
+import wave
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from foreverairp.clipboard import ClipboardBusy
 from foreverairp.voice import LocalRecognizer
-from foreverairp.windows import speak_translation
+from foreverairp.windows import play_cue, speak_translation
 from foreverairp.wire import RESULT_MARK, Request, Result
 from support import Game, GuiCase, request, translated
 
@@ -44,6 +47,7 @@ class RequestGuiTests(RequestGuiCase):
         self.wait_for(lambda: "Буфер изменился" in self.app.status.get())
         self.assertEqual(self.clipboard.text, "Личный текст")
         self.root.bell.assert_not_called()
+        self.assertEqual(self.heard(), ["received", "ready"])
         with patch.object(self.root, "clipboard_clear"), patch.object(self.root, "clipboard_append") as put:
             self.app.copy()
         self.app.values["server_model"].set("")
@@ -54,10 +58,12 @@ class RequestGuiTests(RequestGuiCase):
     def test_bad_packet_and_provider_failure_allow_explicit_recopy(self):
         self.clipboard.put("FARP2;Q,bad")
         self.wait_for(lambda: "Ошибка чтения" in self.app.status.get())
+        self.assertEqual(self.heard(), [])
         query = request()
         self.provider.complete.side_effect = [ValueError("HTTP 429"), self.provider.complete.return_value]
         self.clipboard.put(query.packet())
         self.wait_for(lambda: "429" in self.app.status.get())
+        self.assertEqual(self.heard(), ["received"])
         self.assertEqual(self.clipboard.text, query.packet())
         self.assertEqual(self.deliver(query).id, query.id)
         self.assertEqual(len(self.app.outputs), 1)
@@ -69,9 +75,10 @@ class RequestGuiTests(RequestGuiCase):
             self.wait_for(lambda: write.call_count >= 2)
             self.assertEqual(self.clipboard.text, query.packet())
             self.root.bell.assert_not_called()
+            self.assertEqual(self.heard(), ["received"])
         self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
         self.assertEqual(self.provider.complete.call_count, 1)
-        self.root.bell.assert_called_once()
+        self.assertEqual(self.heard(), ["received", "ready"])
 
     def test_second_request_arriving_during_first_is_processed_in_order(self):
         query = request()
@@ -241,6 +248,81 @@ class VoiceRequestTests(RequestGuiCase):
         self.provider.complete.assert_not_called()
 
 
+class NotificationTests(RequestGuiCase):
+    def test_bundled_cues_contain_distinct_pcm_sounds_and_receipt_is_shorter(self):
+        sound_dir = Path(__file__).resolve().parents[1] / "foreverairp" / "sounds"
+        durations, pitches = [], []
+        for name in ("received", "ready"):
+            with wave.open(str(sound_dir / (name + ".wav")), "rb") as wav:
+                self.assertEqual((wav.getnchannels(), wav.getsampwidth()), (1, 2))
+                durations.append(wav.getnframes() / wav.getframerate())
+                samples = [v for v, in struct.iter_unpack("<h", wav.readframes(wav.getframerate() // 16))]
+                self.assertGreater(max(samples), 1000)
+                pitches.append(sum(a <= 0 < b for a, b in zip(samples, samples[1:])))
+        self.assertLess(durations[0], durations[1] / 2)
+        self.assertNotEqual(*pitches)
+
+    def test_recopy_while_request_is_running_does_not_repeat_the_received_sound(self):
+        query = request()
+        release, started = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def work(*_):
+            started.set()
+            release.wait(3)
+            return self.provider.complete.return_value
+
+        self.provider.complete.side_effect = work
+        self.clipboard.put(query.packet())
+        self.wait_for(started.is_set)
+        self.clipboard.put(query.packet())
+        self.wait_for(lambda: self.app.exchange.sequence == self.clipboard.sequence())
+        self.assertEqual(self.heard(), ["received"])
+        release.set()
+        self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
+        self.assertEqual(self.heard(), ["received", "ready"])
+
+    def test_waiting_request_sounds_as_soon_as_it_is_queued(self):
+        self.app.busy = True
+        self.clipboard.put(request().packet())
+        self.wait_for(lambda: bool(self.app.exchange.waiting))
+        self.assertEqual(self.heard(), ["received"])
+        self.provider.complete.assert_not_called()
+        self.app.busy = False
+        self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
+        self.assertEqual(self.heard(), ["received", "ready"])
+
+    def test_audio_playback_is_sequential_and_does_not_block_tk_or_the_clipboard(self):
+        release, seen = threading.Event(), []
+        self.addCleanup(release.set)
+
+        def play(name):
+            seen.append((name, threading.get_ident()))
+            if name == "received":
+                release.wait(3)
+
+        self.cues.side_effect = play
+        self.deliver(request())
+        self.assertEqual([name for name, _ in seen], ["received"])
+        release.set()
+        self.assertEqual(self.heard(), ["received", "ready"])
+        self.assertEqual(seen[0][1], seen[1][1])
+        self.assertNotEqual(seen[0][1], threading.get_ident())
+
+    def test_missing_audio_device_leaves_result_available_without_system_beep(self):
+        audio = Mock(SND_FILENAME=0x20000, SND_NODEFAULT=2)
+        audio.PlaySound.side_effect = RuntimeError("no device")
+        with patch.dict(sys.modules, winsound=audio):
+            self.cues.side_effect = play_cue
+            result = self.deliver(request())
+            self.assertEqual(self.heard(), ["received", "ready"])
+        calls = audio.PlaySound.call_args_list
+        self.assertEqual([Path(c.args[0]).name for c in calls], ["received.wav", "ready.wav"])
+        self.assertTrue(all(c.args[1] == 0x20002 for c in calls))
+        self.assertEqual(Result.parse(self.clipboard.text), result)
+        self.root.bell.assert_not_called()
+
+
 class SpeechTests(RequestGuiCase):
     def test_reply_operations_speak_only_the_translation_once_per_new_result(self):
         self.app.values["speak_translations"].set(True)
@@ -257,7 +339,7 @@ class SpeechTests(RequestGuiCase):
         with patch("foreverairp.gui.speak_translation") as speak:
             self.deliver(request())
         speak.assert_not_called()
-        self.root.bell.assert_called_once()
+        self.assertEqual(self.heard(), ["received", "ready"])
 
     def test_slow_speech_runs_off_tk_and_a_cached_delivery_does_not_repeat_it(self):
         self.app.values["speak_translations"].set(True)
@@ -278,7 +360,7 @@ class SpeechTests(RequestGuiCase):
             self.app.speaker.submit(lambda: None).result(2)
         voice.assert_called_once_with("Перевод | <tag>", self.app.speech_stop)
         self.assertNotEqual(threads[0], threading.get_ident())
-        self.assertEqual(self.root.bell.call_count, 2)
+        self.assertEqual(self.heard(), ["received", "ready"] * 2)
 
     def test_explanation_and_draft_are_silent_even_when_speech_is_enabled(self):
         self.app.values["speak_translations"].set(True)

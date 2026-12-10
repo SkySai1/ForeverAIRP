@@ -97,6 +97,7 @@ class ClipboardRequests:
             previous.sequence, previous.packet = self.sequence, packet
         elif len(self.waiting) < 120:
             self.waiting[request.id] = ClipboardJob(request, self.sequence, packet)
+            return True
         else:
             raise ValueError("Очередь заполнена. Скопируйте запрос ещё раз после обработки.")
 

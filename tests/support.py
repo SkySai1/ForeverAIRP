@@ -3,7 +3,7 @@ import time
 import tkinter as tk
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from lupa.lua51 import LuaRuntime
 
@@ -48,8 +48,10 @@ class Game:
         self.g.dispatch("ADDON_LOADED", "ForeverAIRP")
         self.panel = self.g.ForeverAIRPTranslation
         self.source = self.g.ForeverAIRPSourceText
+        self.technical = self.g.ForeverAIRPRequestText
         self.translation = self.g.ForeverAIRPTranslationText
         self.reply = self.g.ForeverAIRPReplyText
+        self.reply_translation = self.g.ForeverAIRPReplyTranslationText
         self.chat = self.g.ForeverAIRPTranslations
         self.journal = self.g.ForeverAIRPJournal
         self.drafts = self.g.ForeverAIRPDraft
@@ -78,7 +80,10 @@ class Game:
             self.click(self.transfer, "Принять")
         else:
             self.command("import")
-            self.translation.edit(self.translation, packet)
+            if self.field.focus:
+                self.field.edit(self.field, packet)
+            else:
+                self.translation.edit(self.translation, packet)
 
     def capture(self, text="Hello", author="Jaina", event="CHAT_MSG_SAY"):
         self.g.dispatch(event, text, author)
@@ -117,6 +122,7 @@ class GuiCase(unittest.TestCase):
         self.directory = Path(temp.name)
         self.root = tk.Tk()
         self.root.bell = Mock()
+        self.cues = self.enterContext(patch("foreverairp.gui.play_cue"))
         self.root.withdraw()
         self.clipboard = MemoryClipboard()
         self.app = App(self.root, self.directory, clipboard=self.clipboard)
@@ -133,3 +139,7 @@ class GuiCase(unittest.TestCase):
 
     def finish_job(self):
         self.wait_for(lambda: not self.app.busy)
+
+    def heard(self):
+        self.app.sounds.submit(lambda: None).result(2)
+        return [call.args[0] for call in self.cues.call_args_list]

@@ -1,6 +1,7 @@
 """Tk desktop companion. Workers post results into a queue owned by the Tk thread."""
 
 import queue
+import sys
 import threading
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
@@ -17,11 +18,12 @@ from .providers import ChatGPTPlan, CompatibleServer
 from .service import Translator
 from .settings import HOTKEYS, Settings, data_dir
 from .voice import run_voice
-from .windows import read_secret, server_key_path, speak_translation, write_secret
+from .windows import play_cue, read_secret, server_key_path, speak_translation, write_secret
 from .wire import MAX_ROWS, REPLY_OPERATIONS, Result, pack, unpack
 
 
-OPERATION_LABELS = {"translate": "Перевод", "explain": "Объяснение", "suggest": "Варианты ответа",
+OPERATION_LABELS = {"translate": "Перевод", "translate_reply": "Перевод ответа",
+                    "explain": "Объяснение", "suggest": "Варианты ответа",
                     "reply": "Перевод и ответ", "reply_rp": "Перевод и ответ RP",
                     "draft": "Своя реплика", "voice": "Голосовая реплика"}
 
@@ -64,6 +66,7 @@ class App:
         self.awaiting_voice = False
         self.recorded = None
         self.speaker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ForeverAIRP-SAPI")
+        self.sounds = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ForeverAIRP-sounds")
         self.speech_stop = threading.Event()
         self.values["speak_translations"].trace_add("write", self._speech_changed)
 
@@ -86,7 +89,7 @@ class App:
         self.values["base_url"].trace_add("write", lambda *_: self._action(self._load_key))
         self._action(self._load_key)
         if not self.status.get():
-            self.status.set("В игре нажмите перо у реплики, выберите действие и нажмите Ctrl+C.")
+            self.status.set("В игре нажмите карандаш у реплики, выберите действие и нажмите Ctrl+C.")
         self.poll_id = root.after(40, self._drain)
         self.clipboard_id = root.after(200, self._poll_clipboard)
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -365,7 +368,8 @@ class App:
 
     def _poll_clipboard(self):
         try:
-            self.exchange.poll()
+            if self.exchange.poll():
+                self.sounds.submit(play_cue, "received")
         except ClipboardBusy:
             pass
         except Exception as exc:
@@ -385,9 +389,9 @@ class App:
             self.delivery = None
             if placed:
                 self.status.set("Результат в буфере. Нажмите Ctrl+V в окне перевода игры.")
-                self.root.bell()
             else:
                 self.status.set("Буфер изменился. Результат сохранён в «Готово для игры».")
+            self.sounds.submit(play_cue, "ready")
             if fresh and (result.operation == "translate" or result.operation in REPLY_OPERATIONS):
                 self._queue_speech(result.texts[0])
         if self.busy:
@@ -597,6 +601,8 @@ class App:
         def ready(_):
             self.outgoing.selection_set(output_keys)
             self.status.set("Переводы готовы к копированию.")
+            if rows:
+                self.sounds.submit(play_cue, "ready")
 
         if not rows:
             ready(None)
@@ -753,10 +759,16 @@ class App:
         self.root.after_cancel(self.poll_id)
         self.root.after_cancel(self.clipboard_id)
         self.speaker.shutdown(wait=False, cancel_futures=True)
+        self.sounds.shutdown(wait=False, cancel_futures=True)
         self.root.destroy()
 
 
 def main():
     root = tk.Tk()
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        root.iconbitmap(default=sys.executable)
+    else:
+        icon = tk.PhotoImage(master=root, file=Path(__file__).with_name("assets") / "ForeverAIRP.png")
+        root.iconphoto(True, icon)
     App(root, data_dir())
     root.mainloop()

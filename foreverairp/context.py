@@ -81,7 +81,7 @@ class ContextStore:
             cached = self._cached(db, request)
             if cached:
                 return cached, False
-            history = []
+            history = [message for turn in request.history for message in turn.messages(request.character)]
             if request.source_id:
                 key = (request.character, request.source_id)
                 line = (request.channel, request.author, request.original)
@@ -89,7 +89,7 @@ class ContextStore:
                                       key).fetchone()
                 if previous and previous != line:
                     raise ValueError("Идентификатор исходной реплики уже занят другим текстом.")
-                if request.author.strip():
+                if not request.session_id and request.author.strip():
                     channels = (("WHISPER", "WHISPER_OUT") if request.channel in {"WHISPER", "WHISPER_OUT"}
                                 else (request.channel, request.channel))
                     rows = db.execute("""

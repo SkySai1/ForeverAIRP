@@ -15,10 +15,10 @@ class PanelSettingsTests(unittest.TestCase):
     def test_minimap_button_opens_and_closes_settings(self):
         self.assertTrue(self.game.lua.eval("ForeverAIRPMinimapButton:GetParent() == Minimap"))
         self.assertFalse(self.options.shown)
-        self.icon.fire(self.icon, "OnClick")
+        self.icon.fire(self.icon, "OnClick", "RightButton")
         self.assertTrue(self.options.shown)
         self.assertFalse(self.game.journal.shown)
-        self.icon.fire(self.icon, "OnClick")
+        self.icon.fire(self.icon, "OnClick", "RightButton")
         self.assertFalse(self.options.shown)
 
     def test_settings_hide_and_show_the_panel_without_losing_selection(self):
@@ -32,6 +32,7 @@ class PanelSettingsTests(unittest.TestCase):
         self.assertEqual(self.game.source.text, "Remember me")
 
     def test_closing_panel_updates_checkbox_and_visibility_after_reload(self):
+        self.game.command("")
         self.game.click(self.game.panel, "")
         self.assertFalse(self.toggle.checked)
         game = Game(saved=dict(self.game.g.ForeverAIRPDB))
@@ -75,7 +76,7 @@ class ChatLinkTests(unittest.TestCase):
         self.game.pen()
         self.assertEqual(self.game.source.text, "Take [Меч]!")
         self.game.click(self.game.panel, "Перевести")
-        q = Request.parse(self.game.source.text)
+        q = Request.parse(self.game.technical.text)
         self.assertEqual((q.original, q.author, q.channel), ("Take [Меч]!", "Ира", "GUILD"))
 
     def test_same_event_in_two_chat_tabs_and_the_event_frame_has_one_identity(self):
@@ -90,7 +91,7 @@ class ChatLinkTests(unittest.TestCase):
         self.assertEqual((len(self.game.addon.outbox), len(self.game.addon.journal)), (1, 1))
         self.game.pen()
         self.game.click(self.game.panel, "Ответить")
-        self.assertEqual(Request.parse(self.game.source.text).channel, "CHANNEL:Trade")
+        self.assertEqual(Request.parse(self.game.technical.text).channel, "CHANNEL:Trade")
 
     def test_pencil_resolves_npc_emote_speaker_but_preserves_percent_in_player_text(self):
         body = "%s кладёт образец с чистотой 50%%."
@@ -111,7 +112,7 @@ class ChatLinkTests(unittest.TestCase):
         for index in (2, 1):
             self.game.pen(index)
             self.game.click(self.game.panel, "Перевести")
-            q = Request.parse(self.game.source.text)
+            q = Request.parse(self.game.technical.text)
             self.assertEqual((q.channel, q.source_id), ("NPC_SAY", self.game.addon.journal[index].id))
 
     def test_identical_line_in_a_new_tab_on_a_later_frame_gets_its_own_link(self):
@@ -121,7 +122,7 @@ class ChatLinkTests(unittest.TestCase):
         self.g.dispatchEvent("CHAT_MSG_SAY", "Echo", "Jaina")
         self.g.clickMessage(self.g.ChatFrame2)
         self.game.click(self.game.panel, "Перевести")
-        self.assertEqual(Request.parse(self.game.source.text).source_id, self.game.addon.journal[2].id)
+        self.assertEqual(Request.parse(self.game.technical.text).source_id, self.game.addon.journal[2].id)
 
     def test_unavailable_values_invalid_utf8_and_unhandled_events_keep_chat_untouched(self):
         for event, body, author in (("CHAT_MSG_SAY", "secret", self.g.SECRET),
@@ -139,9 +140,9 @@ class ChatLinkTests(unittest.TestCase):
             self.game.capture(str(i))
         self.game.pen()
         self.game.click(self.game.panel, "Ответить RP")
-        packet = self.game.source.text
+        packet = self.game.technical.text
         self.game.pen(1)
-        self.assertEqual(self.game.source.text, packet)
+        self.assertEqual(self.game.technical.text, packet)
         self.game.click(self.game.panel, "")
         for link in ("item:7", "addon:Elsewhere:1", self.g.SECRET):
             self.g.SetItemRef(link, "link", "LeftButton", self.g.ChatFrame1)
@@ -164,7 +165,7 @@ class CompactTranslationTests(unittest.TestCase):
 
     def prepare(self, button):
         self.game.click(self.game.panel, button)
-        return Request.parse(self.game.source.text)
+        return Request.parse(self.game.technical.text)
 
     def paste(self, request, *texts, field=None):
         target = self.game.translation if field is None else field
@@ -190,7 +191,7 @@ class CompactTranslationTests(unittest.TestCase):
         self.assertEqual(queries[0], queries[-1])
         for q in queries:
             self.assertEqual(replace(q, id=queries[0].id, operation="translate"), queries[0])
-        self.assertTrue(self.game.source.focus and self.game.source.highlight)
+        self.assertTrue(self.game.technical.focus and self.game.technical.highlight)
         self.assertFalse(self.game.transfer.shown or self.game.journal.shown)
 
     def test_surname_and_region_keep_namesake_players_in_separate_profiles(self):
@@ -259,16 +260,18 @@ class CompactTranslationTests(unittest.TestCase):
         scroll.fire(scroll, "OnMouseWheel", -2)
         self.assertEqual((field.text, scroll.scroll), (line, 48))
         q = self.prepare("Ответить")
-        self.assertEqual((q.original, scroll.scroll, field.highlight), (line, 0, True))
+        self.assertEqual((q.original, self.game.technical.cursor, self.game.technical.highlight), (line, 0, True))
+        self.assertEqual(field.text, line)
 
     def test_paste_in_still_focused_request_shows_translation_and_selects_it_for_copy(self):
         self.game.pen()
         q = self.prepare("Перевести")
-        self.paste(q, "За Азерот!", field=self.game.source)
+        self.paste(q, "За Азерот!", field=self.game.technical)
         self.assertEqual(self.game.source.text, "For Azeroth!")
         self.assertEqual(self.game.translation.text, "За Азерот!")
         self.assertTrue(self.game.translation.focus and self.game.translation.highlight)
-        self.assertFalse(self.game.reply.IsVisible(self.game.reply))
+        self.assertTrue(self.game.reply.IsVisible(self.game.reply))
+        self.assertEqual(self.game.reply.text, "")
         self.assertFalse(self.game.chat.shown or self.game.drafts.shown)
         self.assertEqual(self.game.g.sent, 0)
         self.assertEqual(self.prepare("Перевести"), q)
@@ -283,7 +286,7 @@ class CompactTranslationTests(unittest.TestCase):
         self.assertEqual("".join(self.game.addon.drafts.values()), answer)
         self.assertIsNone(self.game.g.activeChat)
         self.prepare("Перевести")
-        self.assertFalse(self.game.reply.IsVisible(self.game.reply))
+        self.assertTrue(self.game.reply.IsVisible(self.game.reply))
         self.assertEqual((self.game.translation.text, self.game.reply.text), ("", ""))
 
     def test_late_result_for_previous_action_cannot_replace_the_latest_answer(self):
@@ -302,7 +305,8 @@ class CompactTranslationTests(unittest.TestCase):
         self.game.pen()
         second = self.prepare("Перевести")
         self.paste(first, "Перевод", "За Орду!")
-        self.assertEqual((self.game.source.text, self.game.translation.text), (second.packet(), ""))
+        self.assertEqual((self.game.source.text, self.game.technical.text, self.game.translation.text),
+                         (second.original, second.packet(), ""))
         self.game.pen(1)
         self.assertEqual((self.game.source.text, self.game.translation.text, self.game.reply.text),
                          ("For Azeroth!", "Перевод", "За Орду!"))

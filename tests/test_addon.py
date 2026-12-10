@@ -135,6 +135,8 @@ class TranslationWindowTests(AddonCase):
         self.assertEqual(list(self.game.lines.messages.values()), ["[SAY] Thrall (en): one", "[SAY] Thrall (en): three"])
 
     def test_invalid_import_leaves_result_field_ready_for_correction(self):
+        self.game.capture()
+        self.game.pen()
         self.game.command("import")
         self.game.translation.edit(self.game.translation, "invalid")
         self.assertTrue(self.game.panel.shown and self.game.translation.focus)

@@ -37,6 +37,11 @@ ForeverAIRP состоит из аддона для World of Warcraft Forever и
 | Аддон — иконка мини-карты, видимость и положение окна | `test_panel.PanelSettingsTests` |
 | Аддон — перо в строках чата и выбор по ссылке | `test_panel.ChatLinkTests` |
 | Аддон — запрос и вставка результата в компактном окне | `test_panel.CompactTranslationTests` |
+| Аддон — вкладки сеансов и сворачивание | `test_sessions.SessionWindowTests`, `test_sessions.CollapseTests` |
+| Аддон — перемещение значка и карандаш чата | `test_sessions.MinimapDragTests`, `test_panel.ChatLinkTests` |
+| Аддон — история сеанса и вставка отредактированного ответа | `test_sessions.ConversationHistoryTests`, `test_sessions.ReplyInsertionTests` |
+| Обмен FARP2 — передача истории активного сеанса | `test_sessions.SessionPacketTests`, `test_integration.ExchangeTests` |
+| Ассистент — звуки приёма запроса и готовности результата | `test_request_gui.NotificationTests` |
 | Аддон — сопоставление результата и выбор черновика | `test_exchange.CorrelationTests` |
 | Обмен FARP2 — маркировка и границы полей | `test_exchange.PacketTests` |
 | Ассистент — монитор буфера, очередь и уведомление | `test_clipboard.ClipboardTests`, `test_clipboard.WindowsClipboardTests`, `test_request_gui.RequestGuiTests` |
@@ -44,8 +49,12 @@ ForeverAIRP состоит из аддона для World of Warcraft Forever и
 | Ассистент — объяснение терминов | `test_pipelines.ExplanationTests` |
 | Ассистент — варианты ответа | `test_pipelines.ReplyOptionsTests` |
 | Ассистент — перевод с разговорным или ролевым ответом | `test_pipelines.TranslatedReplyTests` |
+| Перевод ответа для чтения и проверка ручной правки | `test_pipelines.ReplyTranslationTests`, `test_sessions.ReplyReviewTests`, `test_integration.ExchangeTests` |
+| Аддон — пустой сеанс, навигация и читаемость окна перевода | `test_sessions.PanelErgonomicsTests` |
+| Аддон — своя реплика в основном окне, перевод и вставка в чат | `test_composition.CompositionTests`, `test_integration.ExchangeTests` |
 | Ассистент — текстовый и голосовой ответ на запрос | `test_pipelines.OutgoingPipelineTests`, `test_request_gui.VoiceRequestTests` |
 | Ассистент — локальное озвучивание переводов | `test_request_gui.SpeechTests` |
+| Сборка Windows EXE — значок, звуки и голосовые библиотеки | `test_build.BuildScriptTests`, `test_build.ExecutableTests` |
 
 Установка тестового окружения из корня проекта и запуск на Windows:
 
