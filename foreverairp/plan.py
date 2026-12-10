@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import jwt
 
+from .i18n import tr
 from .providers import ChatGPTPlan, read_json, request
 from .settings import write_atomic
 from .windows import read_secret, write_secret
@@ -41,17 +42,17 @@ def verify_identity(token, client_id, nonce):
     try:
         header = jwt.get_unverified_header(token)
         if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str) or not header["kid"]:
-            raise ValueError("Недопустимые параметры подписи OpenAI.")
+            raise ValueError(tr("Invalid OpenAI signature parameters."))
         claims = jwt.decode(token, jwks.get_signing_key_from_jwt(token).key, algorithms=["RS256"],
                             audience=client_id, issuer=ISSUER,
                             options={"require": ["iss", "aud", "exp", "iat", "sub", "nonce"]})
     except jwt.PyJWTError as exc:
-        raise ValueError("Не удалось проверить удостоверение аккаунта OpenAI. Повторите вход.") from exc
+        raise ValueError(tr("Could not verify the OpenAI account identity. Sign in again.")) from exc
     signed_nonce = claims["nonce"]
     if not isinstance(signed_nonce, str) or not secrets.compare_digest(signed_nonce.encode(), nonce.encode()):
-        raise ValueError("Не удалось подтвердить сеанс OpenAI.")
+        raise ValueError(tr("Could not verify the OpenAI session."))
     if not isinstance(claims["sub"], str) or not claims["sub"].strip():
-        raise ValueError("OpenAI не вернул идентификатор аккаунта.")
+        raise ValueError(tr("OpenAI did not return an account ID."))
     return claims
 
 
@@ -74,7 +75,7 @@ def authorization_code(host_id, previous, *, open_browser=webbrowser.open, cance
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write("Вернитесь в ForeverAIRP.".encode("utf-8"))
+            self.wfile.write(tr("Return to ForeverAIRP.").encode("utf-8"))
 
     class Loopback(HTTPServer):
         def get_request(self):
@@ -97,17 +98,17 @@ def authorization_code(host_id, previous, *, open_browser=webbrowser.open, cance
         else:
             params["agent_name_hint"] = "ForeverAIRP"
         if not open_browser(AUTHORIZE + "?" + urlencode(params)):
-            raise ValueError("Не удалось открыть браузер для входа в ChatGPT.")
+            raise ValueError(tr("Could not open the browser for ChatGPT sign-in."))
         deadline = time.monotonic() + 180
         server.timeout = 0.3
         while not result and time.monotonic() < deadline and not (cancelled and cancelled.is_set()):
             server.handle_request()
     if "error" in result or len(result.get("code", [])) != 1 or not result["code"][0]:
-        raise ValueError("Вход в ChatGPT отменён или истекло время ожидания.")
+        raise ValueError(tr("ChatGPT sign-in was cancelled or timed out."))
     clients = result.get("client_id", [previous.get("client_id")])
     client = clients[0] if len(clients) == 1 else None
     if not client or client == NEW_CLIENT or (previous and previous["client_id"] != client):
-        raise ValueError("OpenAI вернул неверный идентификатор регистрации.")
+        raise ValueError(tr("OpenAI returned an invalid registration ID."))
     fields = dict(grant_type="authorization_code", client_id=client, code=result["code"][0],
                   redirect_uri=redirect, code_verifier=verifier)
     return fields, nonce
@@ -146,14 +147,14 @@ class PlanSession:
     def select(self, client):
         with self.lock:
             if client not in self.profiles:
-                raise ValueError("Выберите сохранённый аккаунт ChatGPT.")
+                raise ValueError(tr("Select a saved ChatGPT account."))
             if self.active != client:
                 self._store(self.profiles, client)
 
     def _save(self, record):
         client = record["client_id"]
         if client in self.profiles and self.profiles[client]["subject"] != record["subject"]:
-            raise ValueError("Регистрация ChatGPT принадлежит другому аккаунту.")
+            raise ValueError(tr("This ChatGPT registration belongs to another account."))
         self._store({**self.profiles, client: record}, client)
 
     def _host(self):
@@ -168,10 +169,10 @@ class PlanSession:
         fields, nonce = authorization_code(self._host(), previous, cancelled=cancelled)
         tokens = exchange(fields)
         if not isinstance(tokens.get("id_token"), str):
-            raise ValueError("OpenAI не вернул удостоверение аккаунта.")
+            raise ValueError(tr("OpenAI did not return account credentials."))
         identity = verify_identity(tokens["id_token"], fields["client_id"], nonce)
         if previous and identity["sub"] != previous["subject"]:
-            raise ValueError("Выбран другой аккаунт. Используйте кнопку «Добавить аккаунт».")
+            raise ValueError(tr("A different account was selected. Use Add account."))
         record = dict(client_id=fields["client_id"], subject=identity["sub"],
                       label=identity.get("email") or identity["sub"], id_token=tokens["id_token"])
         with self.lock:
@@ -181,15 +182,15 @@ class PlanSession:
     def _update_tokens(self, record, tokens):
         scope = tokens.get("scope", record.get("scope", ""))
         if not isinstance(scope, str):
-            raise ValueError("OpenAI вернул неполные данные сеанса.")
+            raise ValueError(tr("OpenAI returned incomplete session data."))
         expiry = tokens.get("expires_in", 0)
         if SCOPE in scope.split() and (not isinstance(tokens.get("access_token"), str)
                                        or not tokens["access_token"] or "expires_in" not in tokens):
-            raise ValueError("OpenAI вернул неполные данные сеанса.")
+            raise ValueError(tr("OpenAI returned incomplete session data."))
         try:
             expires = time.time() + int(expiry)
         except (ValueError, TypeError, OverflowError) as exc:
-            raise ValueError("OpenAI вернул недопустимый срок действия сеанса.") from exc
+            raise ValueError(tr("OpenAI returned an invalid session lifetime.")) from exc
         self._save({**record, "scope": scope, "access_token": tokens.get("access_token", ""),
                     "refresh_token": tokens.get("refresh_token") or record.get("refresh_token", ""),
                     "expires": expires})
@@ -197,15 +198,15 @@ class PlanSession:
     def token(self):
         with self.lock:
             if not self.saved:
-                raise ValueError("Сначала войдите в ChatGPT во вкладке подключения.")
+                raise ValueError(tr("Sign in to ChatGPT on the Connection tab first."))
             if SCOPE not in self.saved["scope"].split():
-                raise ValueError("Повторите вход с разрешением на использование плана ChatGPT.")
+                raise ValueError(tr("Sign in again and allow use of your ChatGPT plan."))
             if self.saved["expires"] < time.time() + 60:
                 if not self.saved["refresh_token"]:
-                    raise ValueError("Войдите в ChatGPT ещё раз для продления сеанса.")
+                    raise ValueError(tr("Sign in to ChatGPT again to renew your session."))
                 tokens = exchange(dict(grant_type="refresh_token", client_id=self.saved["client_id"],
                                        refresh_token=self.saved["refresh_token"]))
                 self._update_tokens(self.saved, tokens)
                 if SCOPE not in self.saved["scope"].split():
-                    raise ValueError("Повторите вход с разрешением на использование плана ChatGPT.")
+                    raise ValueError(tr("Sign in again and allow use of your ChatGPT plan."))
             return self.saved["access_token"]

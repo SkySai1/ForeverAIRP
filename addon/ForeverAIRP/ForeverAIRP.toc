@@ -1,8 +1,18 @@
 ## Interface: 16001
 ## Title: ForeverAIRP
 ## Notes: Chat translations and roleplay drafts for WoW Forever
+## Notes-ruRU: Перевод чата и подготовка ролевых реплик для WoW Forever
+## Notes-deDE: Chatübersetzungen und RP-Entwürfe für WoW Forever
+## Notes-frFR: Traduction du chat et rédaction de réponses RP pour WoW Forever
+## Notes-esES: Traducción del chat y borradores de rol para WoW Forever
+## Notes-esMX: Traducción del chat y borradores de rol para WoW Forever
 ## Version: 0.1.0
 ## SavedVariablesPerCharacter: ForeverAIRPDB
+Locale.lua
+Locales/ru.lua
+Locales/de.lua
+Locales/fr.lua
+Locales/es.lua
 Core.lua
 Sessions.lua
 Exchange.lua

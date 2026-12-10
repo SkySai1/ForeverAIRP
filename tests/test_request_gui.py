@@ -228,7 +228,8 @@ class VoiceRequestTests(RequestGuiCase):
         self.wait_for(lambda: "typed" in self.app.exchange.waiting)
         self.app.toggle_voice()
         self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
-        self.assertEqual(self.app.outgoing.get_children(), ("R-typed",))
+        self.assertEqual(self.app.outgoing.get_children(), ("R-req", "R-typed"))
+        self.assertEqual(self.app.transactions.rows["R-req"].state, "failed")
         self.assertFalse(self.app.awaiting_voice)
 
     def test_cached_voice_result_can_be_delivered_without_starting_microphone(self):

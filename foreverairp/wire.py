@@ -3,6 +3,9 @@
 import re
 from dataclasses import dataclass
 
+from .i18n import tr
+
+
 HEADER = "FARP1"
 MAX_ROWS = 8
 MAX_PACKET = 49152
@@ -25,12 +28,12 @@ class Record:
 
     def validate(self):
         if self.kind not in {"C", "T", "D"} or not ID.fullmatch(self.id):
-            raise ValueError("Некорректный тип или идентификатор сообщения.")
+            raise ValueError(tr("Invalid message type or ID."))
         if not self.text.strip() or (self.kind != "D" and not self.channel.strip()):
-            raise ValueError("В сообщении отсутствует текст или канал.")
+            raise ValueError(tr("The message is missing text or a channel."))
         for value, limit in zip(self.fields(), FIELD_LIMITS):
             if len(value.encode("utf-8")) > limit or re.search(r"[\x00-\x1f\x7f]", value):
-                raise ValueError("Поле сообщения слишком длинное или содержит управляющие символы.")
+                raise ValueError(tr("A message field is too long or contains control characters."))
         return self
 
 
@@ -41,21 +44,21 @@ def pack(records):
         fields = [value.encode("utf-8").hex() for value in record.fields()]
         rows.append(",".join([record.kind, record.id, *fields]))
     if not 1 <= len(rows) - 1 <= MAX_ROWS:
-        raise ValueError(f"Выберите от 1 до {MAX_ROWS} сообщений.")
+        raise ValueError(tr("Select between 1 and {0} messages.", MAX_ROWS))
     return ";".join(rows)
 
 
 def unpack(packet, kinds=("C",)):
     if len(packet) > MAX_PACKET:
-        raise ValueError("Превышен размер пакета.")
+        raise ValueError(tr("Packet exceeds the size limit."))
     header, *rows = packet.strip().split(";")
     if header != HEADER or not 1 <= len(rows) <= MAX_ROWS:
-        raise ValueError("Скопируйте пакет из окна обмена ForeverAIRP.")
+        raise ValueError(tr("Copy a packet from the ForeverAIRP exchange window."))
     records = []
     for row in rows:
         parts = row.split(",")
         if len(parts) != 6 or parts[0] not in kinds:
-            raise ValueError("Пакет содержит сообщение неверного типа.")
+            raise ValueError(tr("The packet contains an invalid message type."))
         fields = [_decoded(value, limit) for value, limit in zip(parts[2:], FIELD_LIMITS)]
         records.append(Record(*parts[:2], *fields).validate())
     return records
@@ -64,31 +67,31 @@ def unpack(packet, kinds=("C",)):
 REQUEST_MARK = "FARP2;Q,"
 RESULT_MARK = "FARP2;R,"
 REPLY_OPERATIONS = {"reply", "reply_rp"}
-OPERATIONS = {"translate", "translate_reply", "explain", "suggest", "draft", "voice"} | REPLY_OPERATIONS
-TEXT_INPUT_OPERATIONS = {"draft", "translate_reply"}
+OPERATIONS = {"translate", "translate_reply", "explain", "suggest", "draft", "draft_rp", "voice"} | REPLY_OPERATIONS
+TEXT_INPUT_OPERATIONS = {"draft", "draft_rp", "translate_reply"}
 
 
 def _encoded(value, limit, required=False):
     data = value.encode("utf-8")
     if len(data) > limit or re.search(r"[\x00-\x1f\x7f]", value) or (required and not value.strip()):
-        raise ValueError("Недопустимый текст в пакете ForeverAIRP.")
+        raise ValueError(tr("Invalid text in the ForeverAIRP packet."))
     return data.hex()
 
 
 def _decoded(field, limit):
     if len(field) > 2 * limit or not re.fullmatch(r"(?:[a-fA-F0-9]{2})*", field):
-        raise ValueError("Повреждено поле пакета ForeverAIRP.")
+        raise ValueError(tr("Damaged field in the ForeverAIRP packet."))
     try:
         return bytes.fromhex(field).decode("utf-8")
     except UnicodeDecodeError:
-        raise ValueError("Повреждён UTF-8 в пакете ForeverAIRP.") from None
+        raise ValueError(tr("Invalid UTF-8 in the ForeverAIRP packet.")) from None
 
 
 def _envelope(request_id, operation, source_id):
     if not ID.fullmatch(request_id) or operation not in OPERATIONS:
-        raise ValueError("Неизвестная операция или идентификатор запроса.")
-    if not ID.fullmatch(source_id) and not (source_id == "" and operation in {"draft", "voice"}):
-        raise ValueError("Некорректная ссылка на исходную реплику.")
+        raise ValueError(tr("Unknown operation or request ID."))
+    if not ID.fullmatch(source_id) and not (source_id == "" and operation in {"draft", "draft_rp", "voice"}):
+        raise ValueError(tr("Invalid reference to the source message."))
     return [request_id, operation, source_id]
 
 
@@ -103,7 +106,7 @@ class DialogueTurn:
 
     def fields(self):
         if not ID.fullmatch(self.source_id) or bool(self.responder) != bool(self.reply):
-            raise ValueError("Повреждена запись истории сеанса.")
+            raise ValueError(tr("Damaged session history entry."))
         return (self.source_id, _encoded(self.channel, 128, True), _encoded(self.author, 128),
                 _encoded(self.original, MAX_TEXT, True), _encoded(self.responder, 128, bool(self.reply)),
                 _encoded(self.reply, MAX_TEXT, bool(self.responder)))
@@ -135,42 +138,42 @@ class Request:
     def packet(self):
         fields = _envelope(self.id, self.operation, self.source_id)
         if not self.source_id and (self.channel or self.author or self.original):
-            raise ValueError("Для контекста требуется идентификатор реплики.")
+            raise ValueError(tr("Context requires a message ID."))
         if self.body and self.operation not in TEXT_INPUT_OPERATIONS:
-            raise ValueError("Лишний текст в запросе.")
+            raise ValueError(tr("Unexpected text in the request."))
         fields.extend((_encoded(self.character, 128, True), _encoded(self.channel, 128, bool(self.source_id)),
                        _encoded(self.author, 128), _encoded(self.original, MAX_TEXT, bool(self.source_id)),
                        _encoded(self.body, MAX_TEXT, self.operation in TEXT_INPUT_OPERATIONS)))
         if self.session_id:
             if (self.session_version not in (1, 2) or not ID.fullmatch(self.session_id)
                     or (self.history and not self.share_history)):
-                raise ValueError("Некорректная история сеанса.")
+                raise ValueError(tr("Invalid session history."))
             fields.extend((f"S{self.session_version}", self.session_id, "1" if self.share_history else "0"))
             seen = {self.source_id}
             for turn in self.history:
                 if turn.source_id in seen:
-                    raise ValueError("Повтор исходной реплики в истории.")
+                    raise ValueError(tr("Duplicate source message in history."))
                 seen.add(turn.source_id)
                 fields.extend(turn.fields())
         elif self.history or self.share_history or self.session_version != 1:
-            raise ValueError("Для истории требуется сеанс.")
+            raise ValueError(tr("History requires a session."))
         packet = REQUEST_MARK + ",".join(fields)
         if len(packet) > MAX_PACKET:
-            raise ValueError("Превышен размер пакета.")
+            raise ValueError(tr("Packet exceeds the size limit."))
         return packet
 
     @classmethod
     def parse(cls, packet):
         if len(packet) > MAX_PACKET or not packet.startswith(REQUEST_MARK):
-            raise ValueError("Ожидался запрос ForeverAIRP версии 2.")
+            raise ValueError(tr("Expected a ForeverAIRP version 2 request."))
         fields = packet[len(REQUEST_MARK):].split(",")
         if len(fields) < 8:
-            raise ValueError("Неполный запрос ForeverAIRP.")
+            raise ValueError(tr("Incomplete ForeverAIRP request."))
         session_id, share, history, version = "", False, [], 1
         if len(fields) != 8:
             if (len(fields) < 11 or fields[8] not in ("S1", "S2") or not ID.fullmatch(fields[9])
                     or fields[10] not in {"0", "1"} or (len(fields) - 11) % 6):
-                raise ValueError("Повреждены данные сеанса.")
+                raise ValueError(tr("Damaged session data."))
             session_id, share, version = fields[9], fields[10] == "1", int(fields[8][1])
             for i in range(11, len(fields), 6):
                 values = (_decoded(f, n) for f, n in zip(fields[i + 1:i + 6], (128, 128, MAX_TEXT, 128, MAX_TEXT)))
@@ -191,7 +194,7 @@ class Result:
 
     def check_request(self, request):
         if (self.id, self.operation, self.source_id) != (request.id, request.operation, request.source_id):
-            raise ValueError("Результат не соответствует запросу.")
+            raise ValueError(tr("The result does not match the request."))
         return self
 
     def packet(self):
@@ -201,9 +204,9 @@ class Result:
         else:
             counts = (3,) if self.operation == "suggest" else (1,)
         if len(self.texts) not in counts:
-            raise ValueError("Неверное количество текстовых полей в результате.")
+            raise ValueError(tr("Invalid number of text fields in the result."))
         if self.operation == "suggest" and len(set(self.texts)) != 3:
-            raise ValueError("Варианты ответа должны различаться.")
+            raise ValueError(tr("Reply options must be distinct."))
         fields.append(_encoded(self.language, 35, True))
         fields.extend(_encoded(text, MAX_TEXT, True) for text in self.texts)
         return RESULT_MARK + ",".join(fields)
@@ -211,10 +214,10 @@ class Result:
     @classmethod
     def parse(cls, packet):
         if len(packet) > MAX_PACKET or not packet.startswith(RESULT_MARK):
-            raise ValueError("Ожидался результат ForeverAIRP версии 2.")
+            raise ValueError(tr("Expected a ForeverAIRP version 2 result."))
         fields = packet[len(RESULT_MARK):].split(",")
         if not 5 <= len(fields) <= 7:
-            raise ValueError("Повреждён результат ForeverAIRP.")
+            raise ValueError(tr("Damaged ForeverAIRP result."))
         result = cls(*fields[:3], _decoded(fields[3], 35), tuple(_decoded(f, MAX_TEXT) for f in fields[4:]))
         result.packet()
         return result

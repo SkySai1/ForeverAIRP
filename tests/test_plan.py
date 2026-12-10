@@ -44,7 +44,7 @@ class PlanTests(unittest.TestCase):
         host, previous = self.code.call_args.args
         self.assertEqual(previous, {})
         self.identity.return_value = {"sub": "other"}
-        with self.assertRaisesRegex(ValueError, "другой аккаунт"):
+        with self.assertRaisesRegex(ValueError, "different account"):
             self.session.sign_in()
         self.assertEqual(self.code.call_args.args[0], host)
         self.assertEqual(self.code.call_args.args[1]["client_id"], "issued")
@@ -65,7 +65,7 @@ class PlanTests(unittest.TestCase):
     def test_declined_plan_consent_retains_identity_and_blocks_inference(self):
         self.exchange.return_value = {"id_token": "id", "scope": "openid profile"}
         self.session.sign_in()
-        with self.assertRaisesRegex(ValueError, "разрешением"):
+        with self.assertRaisesRegex(ValueError, "allow use"):
             self.session.token()
         self.assertEqual(PlanSession(self.directory).saved["subject"], "one")
 
@@ -84,7 +84,7 @@ class PlanTests(unittest.TestCase):
     def test_existing_registration_cannot_be_rebound_to_another_subject(self):
         self.session.sign_in()
         self.identity.return_value = {"sub": "other"}
-        with self.assertRaisesRegex(ValueError, "другому аккаунту"):
+        with self.assertRaisesRegex(ValueError, "another account"):
             self.session.sign_in(new=True)
         self.assertEqual(PlanSession(self.directory).saved["subject"], "one")
 
@@ -117,7 +117,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(PlanSession(self.directory).saved["refresh_token"], "refresh")
 
     def test_fresh_session_requires_login(self):
-        with self.assertRaisesRegex(ValueError, "войдите"):
+        with self.assertRaisesRegex(ValueError, "Sign in"):
             self.session.token()
         self.exchange.assert_not_called()
 

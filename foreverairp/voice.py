@@ -6,6 +6,7 @@ import threading
 import wave
 from pathlib import Path
 
+from .i18n import tr
 from .settings import language_tag
 from .windows import watch_hotkey
 
@@ -22,7 +23,7 @@ class LocalRecognizer:
     def load(cls, directory):
         path = Path(directory)
         if not directory or not all((path / name).is_file() for name in ("model.bin", "tokenizer.json")):
-            raise ValueError("Выберите локальную папку с model.bin и tokenizer.json или скачайте Whisper small во вкладке «Языки и ввод».")
+            raise ValueError(tr("Select a local folder containing model.bin and tokenizer.json or download Whisper small on the Languages and input tab."))
         from faster_whisper import WhisperModel
 
         return cls(WhisperModel(str(path), device="cpu", compute_type="int8", local_files_only=True))
@@ -30,9 +31,9 @@ class LocalRecognizer:
     def recognize(self, pcm, source):
         language_tag(source, auto=True)
         if len(pcm) % 2 or len(pcm) > MAX_PCM:
-            raise ValueError("Некорректная длина записи микрофона.")
+            raise ValueError(tr("Invalid microphone recording length."))
         if not any(pcm):
-            raise ValueError("Микрофон не записал звук.")
+            raise ValueError(tr("The microphone captured no audio."))
         with io.BytesIO() as audio:
             with wave.open(audio, "wb") as wav:
                 wav.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
@@ -42,7 +43,7 @@ class LocalRecognizer:
             segments, info = self.model.transcribe(audio, language=hint, vad_filter=True)
             text = " ".join(segment.text.strip() for segment in segments if segment.text.strip())
         if not text:
-            raise ValueError("В записи не распознана речь.")
+            raise ValueError(tr("No speech was recognized in the recording."))
         return text, language_tag(info.language) if source == "auto" else source
 
 
@@ -57,9 +58,9 @@ class PushToTalk:
 
     def _capture(self, data, frames, timing, status):
         if status:
-            self.error = "Микрофон пропустил часть записи. Повторите реплику."
+            self.error = tr("The microphone missed part of the recording. Repeat your message.")
         elif len(self.pcm) + len(data) > MAX_PCM:
-            self.error = f"Реплика длиннее {MAX_SECONDS} секунд. Запишите её по частям."
+            self.error = tr("Recording exceeds {0} seconds. Record it in parts.", MAX_SECONDS)
         elif not self.error:
             self.pcm.extend(data)
 
@@ -89,7 +90,7 @@ class PushToTalk:
             if self.error:
                 raise ValueError(self.error)
             if not self.pcm:
-                raise ValueError("Запись пуста. Удерживайте клавишу во время речи.")
+                raise ValueError(tr("Recording is empty. Hold the key while speaking."))
             return bytes(self.pcm)
         finally:
             self.cancel()
@@ -103,7 +104,7 @@ def run_voice(settings, stopped, notify):
 
         recognizer = LocalRecognizer.load(settings.model_dir)
     except ImportError as exc:
-        raise ValueError('Установите голосовые зависимости командой python -m pip install -e ".[voice]".') from exc
+        raise ValueError(tr("Install the voice dependencies with python -m pip install -e \".[voice]\".")) from exc
     if stopped.is_set():
         return
     keys = queue.SimpleQueue()
@@ -141,7 +142,7 @@ def run_voice(settings, stopped, notify):
                 else:
                     notify("voice_result", (ticket, words))
             except Exception as exc:
-                report_error(ticket, f"Ошибка распознавания. {exc}")
+                report_error(ticket, tr("Recognition failed. {0}", exc))
 
     listener = threading.Thread(target=listen, daemon=True)
     asr = threading.Thread(target=recognize, daemon=True)
@@ -164,10 +165,10 @@ def run_voice(settings, stopped, notify):
                         recordings.put_nowait((ticket, pcm))
                     ticket = None
             except queue.Full:
-                report_error(ticket, "Распознавание ещё занято. Повторите последнюю запись.")
+                report_error(ticket, tr("Speech recognition is busy. Repeat the last recording."))
                 ticket = None
             except Exception as exc:
-                report_error(ticket, f"Ошибка записи. {exc}")
+                report_error(ticket, tr("Recording failed. {0}", exc))
                 ticket = None
     finally:
         stopped.set()

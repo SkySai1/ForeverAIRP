@@ -232,6 +232,61 @@ class ReplyTranslationTests(PipelineCase):
         self.provider.complete.assert_not_called()
 
 
+class CompositionStyleTests(PipelineCase):
+    def setUp(self):
+        super().setUp()
+        self.plain = replace(request("draft", source_id=""), session_id="session", session_version=2)
+        self.rp = replace(self.plain, operation="draft_rp")
+        self.provider.complete.return_value = json.dumps({"language": "ru", "text": "*Nickt.* Auf geht's!"})
+
+    def test_explicit_rp_uses_profile_with_automatic_styling_off(self):
+        service = Translator(self.provider, replace(self.settings, rp=False, source="ru"))
+        result = service.respond(self.rp, self.profile, [])
+        _, instruction, payload = self.provider.complete.call_args.args
+        self.assertIn(self.profile.style, instruction)
+        self.assertNotIn(self.settings.rp_prompt, instruction)
+        self.assertIn("into de", instruction)
+        self.assertIn("source language is ru", instruction)
+        self.assertEqual(json.loads(payload)["utterance"], self.rp.body)
+        self.assertEqual((result.operation, result.language, result.source_id), ("draft_rp", "de", ""))
+        self.assertEqual(Result.parse(result.packet()).check_request(self.rp), result)
+
+    def test_plain_panel_button_keeps_automatic_character_direction_out_of_translation(self):
+        self.service.respond(self.plain, self.profile, [])
+        instruction = self.provider.complete.call_args.args[1]
+        self.assertNotIn(self.profile.style, instruction)
+        self.assertNotIn("in-character", instruction)
+        self.assertIn("player's own utterance", instruction)
+
+    def test_rp_falls_back_to_general_direction_without_mixing_history_into_instructions(self):
+        history = [{"author": "Страж", "text": "Добро пожаловать!"}]
+        profile = replace(self.profile, style="")
+        self.service.respond(self.rp, profile, history)
+        _, instruction, payload = self.provider.complete.call_args.args
+        self.assertIn(self.settings.rp_prompt, instruction)
+        self.assertEqual(json.loads(payload)["history"], history)
+        self.assertNotIn(history[0]["text"], instruction)
+        self.assertNotIn(self.rp.body, instruction)
+
+    def test_older_standalone_session_and_journal_drafts_keep_automatic_rp(self):
+        for query in (replace(self.plain, session_version=1), request("draft")):
+            self.service.respond(query, self.profile, [])
+            self.assertIn(self.profile.style, self.provider.complete.call_args.args[1])
+
+    def test_rp_rejects_empty_oversize_or_mismatched_results_and_can_be_retried(self):
+        for text in ("", "я" * 1025):
+            with self.assertRaises(ValueError):
+                self.service.respond(replace(self.rp, body=text), self.profile, [])
+        self.provider.complete.assert_not_called()
+        self.provider.complete.side_effect = ['{"language":"ru","reply":"extra"}', self.provider.complete.return_value]
+        with self.assertRaises(ValueError):
+            self.service.respond(self.rp, self.profile, [])
+        result = self.service.respond(self.rp, self.profile, [])
+        with self.assertRaises(ValueError):
+            result.check_request(self.plain)
+        self.assertEqual(len(result.texts), 1)
+
+
 class OutgoingPipelineTests(PipelineCase):
     def setUp(self):
         super().setUp()

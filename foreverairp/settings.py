@@ -6,6 +6,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 
+from .i18n import LANGUAGES, tr
+
 
 HOTKEYS = tuple(f"F{i}" for i in range(1, 25))
 
@@ -30,7 +32,7 @@ def language_tag(value, *, auto=False):
         return value
     if (not isinstance(value, str) or len(value) > 35 or value == "auto"
             or not re.fullmatch(r"[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*", value)):
-        raise ValueError("Укажите код языка, например ru, en или zh-Hant.")
+        raise ValueError(tr("Enter a language code such as ru, en or zh-Hant."))
     return value
 
 
@@ -44,17 +46,18 @@ class Settings:
     target: str = "ru"
     draft_target: str = "en"
     rp: bool = False
-    rp_prompt: str = "Говори от лица путешественника по Азероту. Сохрани смысл и имена."
+    rp_prompt: str = "Speak as a traveler in Azeroth. Preserve the meaning and names."
     model_dir: str = ""
     hotkey: str = "F8"
     log_path: str = ""
     speak_translations: bool = False
+    ui_language: str = "auto"
 
     def validate_connection(self):
         if self.provider not in {"server", "chatgpt"}:
-            raise ValueError("Выберите провайдера.")
+            raise ValueError(tr("Choose a provider."))
         if self.provider == "server":
-            hint = "Введите базовый HTTP(S) URL сервера, например http://127.0.0.1:1234/v1."
+            hint = tr("Enter the server's base HTTP(S) URL, for example http://127.0.0.1:1234/v1.")
             try:
                 url = urlsplit(self.base_url)
                 port = url.port
@@ -67,13 +70,15 @@ class Settings:
     def validate(self):
         for field in fields(self):
             if type(getattr(self, field.name)) is not type(field.default):
-                raise ValueError("Некорректный формат настроек.")
+                raise ValueError(tr("Invalid settings format."))
         self.validate_connection()
+        if self.ui_language != "auto" and self.ui_language not in LANGUAGES:
+            raise ValueError(tr("Choose a supported interface language."))
         language_tag(self.source, auto=True)
         language_tag(self.target)
         language_tag(self.draft_target)
         if self.hotkey not in HOTKEYS:
-            raise ValueError("Выберите клавишу от F1 до F24.")
+            raise ValueError(tr("Select a key from F1 to F24."))
         return self
 
     def save(self, path):
@@ -83,8 +88,8 @@ class Settings:
     @classmethod
     def load(cls, path):
         if not path.exists():
-            return cls()
+            return cls(rp_prompt=tr(cls.rp_prompt))
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
-            raise ValueError("Ожидался объект настроек.")
+            raise ValueError(tr("Expected a settings object."))
         return cls(**{f.name: data[f.name] for f in fields(cls) if f.name in data}).validate()

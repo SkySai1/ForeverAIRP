@@ -5,6 +5,7 @@ import hashlib
 from ctypes import wintypes
 from pathlib import Path
 
+from .i18n import tr
 from .settings import HOTKEYS, write_atomic
 
 
@@ -29,7 +30,7 @@ def read_secret(path):
     try:
         return win32crypt.CryptUnprotectData(encrypted, None, None, None, 1)[1]
     except pywintypes.error as exc:
-        raise ValueError("Windows не удалось расшифровать учётные данные этого пользователя.") from exc
+        raise ValueError(tr("Windows could not decrypt credentials for this user.")) from exc
 
 
 def write_secret(path, data):
@@ -66,12 +67,12 @@ def speak_translation(text, stopped):
 def watch_hotkey(name, stopped, edge, ready, *, user32=None):
     """Own the registration on this thread. Callbacks only enqueue notifications."""
     if name not in HOTKEYS:
-        raise ValueError("Выберите горячую клавишу от F1 до F24.")
+        raise ValueError(tr("Select a hotkey from F1 to F24."))
     if user32 is None:
         user32 = ctypes.windll.user32
     virtual_key = 0x70 + HOTKEYS.index(name)
     if not user32.RegisterHotKey(None, 1, 0x4000, virtual_key):  # MOD_NOREPEAT
-        raise ValueError(f"Windows не удалось зарегистрировать {name}. Выберите другую клавишу.")
+        raise ValueError(tr("Windows could not register {0}. Choose another key.", name))
     held = False
     message = wintypes.MSG()
     try:

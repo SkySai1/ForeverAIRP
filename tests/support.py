@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from lupa.lua51 import LuaRuntime
 
 from foreverairp.gui import App
+from foreverairp.i18n import set_language
 from foreverairp.wire import REQUEST_MARK, Record, Request, pack
 
 
@@ -42,7 +43,7 @@ class Game:
         if before_load:
             self.lua.execute(before_load)
         self.addon = self.lua.table()
-        for line in (ADDON / "ForeverAIRP.toc").read_text().splitlines():
+        for line in (ADDON / "ForeverAIRP.toc").read_text(encoding="utf-8").splitlines():
             if line.endswith(".lua"):
                 self.lua.execute((ADDON / line).read_text(encoding="utf-8"), "ForeverAIRP", self.addon)
         self.g.dispatch("ADDON_LOADED", "ForeverAIRP")
@@ -77,7 +78,7 @@ class Game:
         if packet.startswith("FARP1;"):
             self.command("legacyimport")
             self.field.edit(self.field, packet)
-            self.click(self.transfer, "Принять")
+            self.click(self.transfer, self.addon.L("Accept"))
         else:
             self.command("import")
             if self.field.focus:
@@ -117,6 +118,8 @@ class MemoryClipboard:
 
 class GuiCase(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("foreverairp.i18n.system_language", return_value="ru"))
+        self.addCleanup(set_language, "en")
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)

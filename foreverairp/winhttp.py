@@ -10,6 +10,7 @@ from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.response import addinfourl
 
+from .i18n import tr
 
 WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY = 4
 WINHTTP_FLAG_SECURE = 0x00800000
@@ -89,7 +90,7 @@ def open_request(req):
         if name.lower() in {"host", "content-length", "proxy-authorization"}:
             continue
         if ":" in name or any(c in name or c in value for c in "\r\n\0"):
-            raise ValueError("Недопустимый символ в заголовке HTTP.")
+            raise ValueError(tr("Invalid character in an HTTP header."))
         headers.append(f"{name}: {value}\r\n")
     with ExitStack() as handles:
         session = _checked(_open("ForeverAIRP", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))

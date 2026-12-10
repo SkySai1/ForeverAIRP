@@ -17,8 +17,8 @@ class CompositionTests(unittest.TestCase):
     def write(self, text):
         self.game.source.edit(self.game.source, text)
 
-    def prepare(self):
-        self.click("Перевести")
+    def prepare(self, action="Перевести"):
+        self.click(action)
         return Request.parse(self.game.technical.text)
 
     def paste(self, request, *texts):
@@ -26,7 +26,7 @@ class CompositionTests(unittest.TestCase):
         self.game.technical.edit(self.game.technical, packet)
 
     def test_empty_session_reuses_the_panel_and_focuses_the_manual_input(self):
-        self.assertTrue(self.view.composeToggle.IsVisible(self.view.composeToggle))
+        self.assertTrue(self.view.ownMode.IsVisible(self.view.ownMode))
         self.click("Своя реплика")
         self.assertTrue(self.game.source.focus and self.game.source.editable)
         self.assertEqual((self.view.sourceLabel.text, self.view.translationLabel.text), ("Ваш текст", "Перевод для чата"))
@@ -36,7 +36,7 @@ class CompositionTests(unittest.TestCase):
         self.assertFalse(self.view.actions[1].enabled or self.view.send.enabled)
         self.click("Перевести")
         self.assertEqual(self.game.technical.text, "")
-        self.click("К чату")
+        self.click("Реплика из чата")
         self.assertTrue(self.view.emptyTitle.IsVisible(self.view.emptyTitle))
         self.assertFalse(self.game.source.editable)
 
@@ -50,10 +50,74 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual((query.operation, query.body, query.source_id, query.author, query.channel, query.original),
                          ("draft", text, "", "", "", ""))
         self.assertTrue(query.session_id)
-        self.assertEqual(query.session_version, 1)
+        self.assertEqual(query.session_version, 2)
         self.assertFalse(query.history or query.share_history)
         self.assertTrue(self.game.technical.focus and self.game.technical.highlight)
         self.assertEqual(self.prepare(), query)
+
+    def test_rp_and_plain_requests_have_separate_ids_and_ignore_out_of_order_results(self):
+        self.click("Своя реплика")
+        self.write("Я готов.")
+        plain = self.prepare()
+        rp = self.prepare("Перевести RP")
+        self.assertEqual((rp.operation, rp.body, rp.session_id, rp.source_id), ("draft_rp", plain.body, plain.session_id, ""))
+        self.assertNotEqual(rp.id, plain.id)
+        self.paste(plain, "I'm ready.")
+        self.assertEqual((self.game.technical.text, self.game.translation.text), (rp.packet(), ""))
+        self.assertFalse(self.view.send.enabled)
+        self.paste(replace(rp, operation="draft"), "Wrong operation")
+        self.assertEqual(self.game.translation.text, "")
+        self.paste(rp, "*Nods.* I'm ready.")
+        self.assertEqual(self.prepare("Перевести RP"), rp)
+        self.assertEqual(self.game.translation.text, "*Nods.* I'm ready.")
+
+    def test_switching_variants_restores_the_corresponding_edit_and_stages_only_that_text(self):
+        self.click("Своя реплика")
+        self.write("В путь!")
+        self.paste(self.prepare(), "Let's go!")
+        self.game.translation.edit(self.game.translation, "Let's go together!")
+        rp = self.prepare("Перевести RP")
+        self.assertFalse(self.view.send.enabled)
+        self.assertEqual(self.game.translation.text, "")
+        self.paste(rp, "*Raises a staff.* Onward!")
+        self.game.translation.edit(self.game.translation, "*Lifts her staff.* Onward!")
+        self.prepare()
+        self.assertEqual(self.game.translation.text, "Let's go together!")
+        self.prepare("Перевести RP")
+        self.click("Отправить в чат")
+        self.assertEqual((self.game.g.activeChat.text, self.game.g.sent), ("*Lifts her staff.* Onward!", 0))
+        self.click("История")
+        self.assertEqual(list(self.game.g.ForeverAIRPConversationLines.messages.values()),
+                         [rp.character + " · *Lifts her staff.* Onward!"])
+
+    def test_rp_action_enforces_the_same_utf8_boundary_and_recovers_after_an_edit(self):
+        self.click("Своя реплика")
+        for invalid in ("", "\u3000", "🍃" * 513, "строка\nвторая"):
+            self.write(invalid)
+            self.click("Перевести RP")
+            self.assertEqual(self.game.technical.text, "")
+        self.write("🍃" * 512)
+        query = self.prepare("Перевести RP")
+        self.assertEqual(len(query.body.encode()), 2048)
+        self.write("Теперь иначе")
+        self.paste(query, "Old text")
+        self.assertFalse(self.view.send.enabled)
+        self.assertEqual((self.game.source.text, self.game.translation.text), ("Теперь иначе", ""))
+
+    def test_expiring_a_request_preserves_the_players_edit_for_that_style(self):
+        self.click("Своя реплика")
+        self.write("Я готов.")
+        first = self.prepare("Перевести RP")
+        self.paste(first, "*Nods.* I'm ready.")
+        self.game.translation.edit(self.game.translation, "*Nods solemnly.* I'm ready.")
+        self.game.lua.execute('local a = ...; for i = 1, 512 do a.request("draft", nil, tostring(i)) end', self.game.addon)
+        self.assertEqual(self.game.technical.text, "")
+        retry = self.prepare("Перевести RP")
+        self.assertNotEqual(first.id, retry.id)
+        self.paste(retry, "*Bows.* Ready!")
+        self.assertEqual(self.game.translation.text, "*Nods solemnly.* I'm ready.")
+        self.paste(self.prepare(), "I'm ready.")
+        self.assertEqual(self.game.translation.text, "I'm ready.")
 
     def test_source_edit_invalidates_pending_output_and_wrong_packets_preserve_the_new_draft(self):
         self.click("Своя реплика")
@@ -83,7 +147,7 @@ class CompositionTests(unittest.TestCase):
         own = self.prepare()
         self.paste(incoming, "Чай?", "*Nods.*", "*Кивает.*")
         self.assertEqual((self.game.source.text, self.game.translation.text), (own.body, ""))
-        self.click("К чату")
+        self.click("Реплика из чата")
         self.game.reply.edit(self.game.reply, "Yes, with honey.")
         self.paste(own, "I'm looking for the smith.")
         self.assertEqual((self.game.source.text, self.game.translation.text, self.game.reply.text),
@@ -235,7 +299,7 @@ class CompositionTests(unittest.TestCase):
         for _ in range(6):
             self.click("+")
         self.click("<")
-        controls = [*self.view.tabs.values(), self.view.add, self.view.back, self.view.forward, self.view.composeToggle]
+        controls = [*self.view.tabs.values(), self.view.add, self.view.back, self.view.forward, self.view.delete]
         end = 0
         for button in controls:
             self.assertTrue(button.IsVisible(button))

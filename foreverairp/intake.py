@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 
+from .i18n import tr
 from .wire import Record
 
 
@@ -17,12 +18,12 @@ class Inbox:
         for row in records:
             row.validate()
             if row.kind != "C":
-                raise ValueError("Ожидалась входящая реплика чата.")
+                raise ValueError(tr("Expected an incoming chat message."))
             previous = self.records.get(row.id) or new.get(row.id)
             if previous is None:
                 new[row.id] = row
             elif previous != row:
-                raise ValueError("Получены разные реплики с одинаковым идентификатором.")
+                raise ValueError(tr("Different messages have the same ID."))
         self.records.update(new)
         return list(new.values())
 
@@ -30,8 +31,9 @@ class Inbox:
 _TIMESTAMP = re.compile(r"^\d{1,2}/\d{1,2}(?:/\d{2,4})?\s+\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\s+")
 _AUTHOR = r"(?:\[([^\]]+)\]|([^\s:\[\]]+))"
 _CHANNEL_LINE = re.compile(r"^\[([^\]]+)\]\s*" + _AUTHOR + r"\s*:\s*(.+)$")
-_SPOKEN = re.compile(_AUTHOR + r"\s+(says|yells|whispers|говорит|кричит|шепчет)(?: вам)?\s*:\s*(.+)$", re.I)
-_OUTGOING = re.compile(r"(?:To|Кому)\s+" + _AUTHOR + r"\s*:\s*(.+)$", re.I)
+_SPOKEN = re.compile(_AUTHOR + r"\s+(says|yells|whispers|говорит|кричит|шепчет|sagt|schreit|flüstert|"
+                     r"dit|crie|(?:vous )?chuchote|dice|grita|(?:te )?susurra)(?: вам| Euch)?\s*:\s*(.+)$", re.I)
+_OUTGOING = re.compile(r"(?:To|Кому|An|À|Para)\s+" + _AUTHOR + r"\s*:\s*(.+)$", re.I)
 _CHANNELS = {
     "guild": "GUILD", "гильдия": "GUILD", "party": "PARTY", "группа": "PARTY",
     "party leader": "PARTY", "лидер группы": "PARTY", "raid": "RAID", "рейд": "RAID",
@@ -39,6 +41,11 @@ _CHANNELS = {
     "say": "SAY", "says": "SAY", "говорит": "SAY", "yell": "YELL", "yells": "YELL",
     "кричит": "YELL", "whisper": "WHISPER", "whispers": "WHISPER", "шепчет": "WHISPER",
     "instance": "INSTANCE", "instance leader": "INSTANCE", "raid warning": "RAID_WARNING",
+    "sagt": "SAY", "dit": "SAY", "dice": "SAY", "schreit": "YELL", "crie": "YELL", "grita": "YELL",
+    "flüstert": "WHISPER", "chuchote": "WHISPER", "vous chuchote": "WHISPER", "susurra": "WHISPER",
+    "te susurra": "WHISPER", "gilde": "GUILD", "guilde": "GUILD", "hermandad": "GUILD",
+    "gruppe": "PARTY", "groupe": "PARTY", "grupo": "PARTY", "schlachtzug": "RAID", "banda": "RAID",
+    "offizier": "OFFICER", "officier": "OFFICER", "oficial": "OFFICER",
 }
 
 

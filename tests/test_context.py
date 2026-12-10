@@ -92,9 +92,9 @@ class ContextTests(unittest.TestCase):
 
     def test_changed_request_or_source_identity_cannot_replace_past_result(self):
         result, _ = self.process(self.row)
-        with self.assertRaisesRegex(ValueError, "запрос"):
+        with self.assertRaisesRegex(ValueError, "request"):
             self.process(replace(self.row, operation="explain"))
-        with self.assertRaisesRegex(ValueError, "реплики"):
+        with self.assertRaisesRegex(ValueError, "source message"):
             self.process(replace(self.row, id="new", original="changed"))
         self.assertEqual(self.store.recall(self.row), result)
 

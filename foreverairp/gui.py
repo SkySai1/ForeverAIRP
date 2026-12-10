@@ -6,6 +6,7 @@ import threading
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields, replace
+from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, ttk
 
@@ -13,19 +14,21 @@ from .asr_model import download_asr_model
 from .clipboard import ClipboardBusy, ClipboardRequests, WindowsClipboard
 from .context import ContextStore, Profile
 from .intake import ChatLog, Inbox
+from .i18n import LANGUAGES, set_language, tr
 from .plan import PlanSession
 from .providers import ChatGPTPlan, CompatibleServer
 from .service import Translator
 from .settings import HOTKEYS, Settings, data_dir
 from .voice import run_voice
+from .transactions import Transaction, Transactions
 from .windows import play_cue, read_secret, server_key_path, speak_translation, write_secret
-from .wire import MAX_ROWS, REPLY_OPERATIONS, Result, pack, unpack
+from .wire import MAX_ROWS, REPLY_OPERATIONS, Request, Result, pack, unpack
 
 
-OPERATION_LABELS = {"translate": "Перевод", "translate_reply": "Перевод ответа",
-                    "explain": "Объяснение", "suggest": "Варианты ответа",
-                    "reply": "Перевод и ответ", "reply_rp": "Перевод и ответ RP",
-                    "draft": "Своя реплика", "voice": "Голосовая реплика"}
+OPERATION_LABELS = {"translate": "Translation", "translate_reply": "Reply translation",
+                    "explain": "Explanation", "suggest": "Reply options",
+                    "reply": "Translation and reply", "reply_rp": "Translation and RP reply",
+                    "draft": "My message", "draft_rp": "My RP message", "voice": "Voice message"}
 
 
 class App:
@@ -34,11 +37,14 @@ class App:
         self.directory = Path(directory)
         self.settings_path = self.directory / "settings.json"
         self.status = tk.StringVar(root)
+        set_language("auto")
         try:
             settings = Settings.load(self.settings_path)
         except (ValueError, OSError) as exc:
             settings = Settings()
-            self.status.set(f"Не удалось загрузить настройки. {exc}")
+            self.status.set(tr("Could not load settings. {0}", exc))
+        self.startup_language = settings.ui_language
+        set_language(settings.ui_language)
         self.values = {}
         for field in fields(settings):
             var = tk.BooleanVar if isinstance(field.default, bool) else tk.StringVar
@@ -75,8 +81,8 @@ class App:
         tabs = ttk.Notebook(root)
         tabs.pack(fill="both", expand=True, padx=8, pady=8)
         work, connection, options, profile = [ttk.Frame(tabs, padding=10) for _ in range(4)]
-        for tab, name in ((work, "Чат и реплики"), (connection, "Подключение"), (options, "Языки и ввод"),
-                          (profile, "Память персонажа")):
+        for tab, name in ((work, tr("Chat and messages")), (connection, tr("Connection")), (options, tr("Languages and input")),
+                          (profile, tr("Character memory"))):
             tabs.add(tab, text=name)
         self._work_tab(work)
         self._connection_tab(connection)
@@ -84,12 +90,12 @@ class App:
         self._profile_tab(profile)
         footer = ttk.Frame(root, padding=(12, 0, 12, 8))
         footer.pack(fill="x")
-        self._button(footer, "Сохранить настройки", self.save).pack(side="right")
+        self._button(footer, tr("Save settings"), self.save).pack(side="right")
         ttk.Label(footer, textvariable=self.status, wraplength=530).pack(side="left", fill="x", expand=True)
         self.values["base_url"].trace_add("write", lambda *_: self._action(self._load_key))
         self._action(self._load_key)
         if not self.status.get():
-            self.status.set("В игре нажмите карандаш у реплики, выберите действие и нажмите Ctrl+C.")
+            self.status.set(tr("In game, click the pencil beside a message, choose an action and press Ctrl+C."))
         self.poll_id = root.after(40, self._drain)
         self.clipboard_id = root.after(200, self._poll_clipboard)
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -100,7 +106,7 @@ class App:
         try:
             callback()
         except Exception as exc:
-            self.status.set(str(exc) or "Не удалось выполнить действие.")
+            self.status.set(str(exc) or tr("Could not complete the action."))
 
     def _button(self, parent, label, action):
         return ttk.Button(parent, text=label, command=lambda: self._action(action))
@@ -127,101 +133,114 @@ class App:
 
     def _work_tab(self, tab):
         tab.columnconfigure(0, weight=1)
-        ttk.Label(tab, text="Входящий чат").grid(row=0, sticky="w")
-        self.incoming = self._table(tab, 1, [("Канал", 110), ("Автор", 130), ("Реплика", 430)])
+        ttk.Label(tab, text=tr("Incoming chat")).grid(row=0, sticky="w")
+        self.incoming = self._table(tab, 1, [(tr("Channel"), 110), (tr("Author"), 130), (tr("Message"), 430)])
         bar = ttk.Frame(tab)
         bar.grid(row=2, sticky="w", pady=5)
-        self._button(bar, "Принять пакет FARP1", self.paste).pack(side="left")
-        self._button(bar, "Перевести", self.translate).pack(side="left", padx=5)
-        ttk.Label(tab, text="Своя реплика").grid(row=3, sticky="w", pady=(8, 0))
+        self._button(bar, tr("Import FARP1 packet"), self.paste).pack(side="left")
+        self._button(bar, tr("Translate"), self.translate).pack(side="left", padx=5)
+        ttk.Label(tab, text=tr("My message")).grid(row=3, sticky="w", pady=(8, 0))
         self.editor = tk.Text(tab, height=3, width=60, wrap="word", undo=True)
         self.editor.grid(row=4, sticky="ew")
         bar = ttk.Frame(tab)
         bar.grid(row=5, sticky="w", pady=5)
-        self._button(bar, "Перевести для игры", self.draft).pack(side="left")
-        self._button(bar, "Оставить оригинал", lambda: self.draft(original=True)).pack(side="left", padx=5)
-        self.voice_button = self._button(bar, "Включить микрофон", self.toggle_voice)
+        self._button(bar, tr("Translate for the game"), self.draft).pack(side="left")
+        self._button(bar, tr("Keep original"), lambda: self.draft(original=True)).pack(side="left", padx=5)
+        self.voice_button = self._button(bar, tr("Enable microphone"), self.toggle_voice)
         self.voice_button.pack(side="left", padx=5)
-        ttk.Label(tab, text="Готово для игры").grid(row=6, sticky="w", pady=(8, 0))
-        self.outgoing = self._table(tab, 7, [("Тип", 90), ("Канал", 95), ("Автор", 110), ("Текст", 375)])
-        self._button(tab, "Скопировать выбранное для игры", self.copy).grid(row=8, sticky="w", pady=5)
+        ttk.Label(tab, text=tr("Ready for game")).grid(row=6, sticky="w", pady=(8, 0))
+        progress = ttk.Frame(tab)
+        progress.grid(row=7, sticky="w", pady=(2, 4))
+        self.outgoing = self._table(tab, 8, [(tr("Time"), 70), (tr("Status"), 157), (tr("Type"), 114),
+                                             (tr("Author"), 100), (tr("Text"), 240)])
+        self.transactions = Transactions(self.outgoing, progress, lambda k, n: self._action(lambda: self._copy_packet(k, n)))
+        controls = ttk.Frame(tab)
+        controls.grid(row=9, sticky="w", pady=5)
+        self._button(controls, tr("Copy selection for the game"), self.copy).pack(side="left")
+        self._button(controls, tr("Transaction details"), self.transactions.open_selected).pack(side="left", padx=6)
 
     def _connection_tab(self, tab):
         tab.columnconfigure(1, weight=1)
-        ttk.Radiobutton(tab, text="Совместимый HTTP-сервер", variable=self.values["provider"],
+        ttk.Radiobutton(tab, text=tr("Compatible HTTP server"), variable=self.values["provider"],
                         value="server").grid(row=0, columnspan=2, sticky="w")
-        self._entry(tab, 1, "Базовый URL", "base_url")
-        ttk.Label(tab, text="Ключ сервера").grid(row=2, column=0, sticky="w")
+        self._entry(tab, 1, tr("Base URL"), "base_url")
+        ttk.Label(tab, text=tr("Server key")).grid(row=2, column=0, sticky="w")
         ttk.Entry(tab, textvariable=self.key, show="*").grid(row=2, column=1, sticky="ew")
-        ttk.Label(tab, text="Модель сервера").grid(row=3, column=0, sticky="w")
+        ttk.Label(tab, text=tr("Server model")).grid(row=3, column=0, sticky="w")
         self.server_picker = ttk.Combobox(tab, textvariable=self.values["server_model"])
         self.server_picker.grid(row=3, column=1, sticky="ew", pady=4)
-        self._button(tab, "Получить модели сервера", lambda: self.load_models("server")).grid(row=4, column=1, sticky="w")
+        self._button(tab, tr("List server models"), lambda: self.load_models("server")).grid(row=4, column=1, sticky="w")
         ttk.Separator(tab).grid(row=5, columnspan=2, sticky="ew", pady=16)
-        ttk.Radiobutton(tab, text="Использовать план ChatGPT", variable=self.values["provider"],
+        ttk.Radiobutton(tab, text=tr("Use ChatGPT plan"), variable=self.values["provider"],
                         value="chatgpt", command=lambda: self._action(self._open_plan)).grid(row=6, columnspan=2, sticky="w")
-        ttk.Label(tab, text="Аккаунт ChatGPT").grid(row=7, column=0, sticky="w")
+        ttk.Label(tab, text=tr("ChatGPT account")).grid(row=7, column=0, sticky="w")
         self.account_picker = ttk.Combobox(tab, state="readonly", textvariable=self.account)
         self.account_picker.grid(row=7, column=1, sticky="ew", pady=4)
         self.account_picker.bind("<<ComboboxSelected>>", lambda _: self._action(self._select_account))
         bar = ttk.Frame(tab)
         bar.grid(row=8, column=1, sticky="w", pady=6)
-        self._button(bar, "Войти с ChatGPT", self.sign_in).pack(side="left")
-        self._button(bar, "Добавить аккаунт", lambda: self.sign_in(new=True)).pack(side="left", padx=5)
-        ttk.Label(tab, text="Модель аккаунта").grid(row=9, column=0, sticky="w")
+        self._button(bar, tr("Sign in with ChatGPT"), self.sign_in).pack(side="left")
+        self._button(bar, tr("Add account"), lambda: self.sign_in(new=True)).pack(side="left", padx=5)
+        ttk.Label(tab, text=tr("Account model")).grid(row=9, column=0, sticky="w")
         self.plan_picker = ttk.Combobox(tab, state="readonly")
         self.plan_picker.grid(row=9, column=1, sticky="ew", pady=4)
         self.plan_picker.bind("<<ComboboxSelected>>", lambda _: self._choose_plan_model())
-        self._button(tab, "Получить модели аккаунта", lambda: self.load_models("chatgpt")).grid(row=10, column=1, sticky="w")
+        self._button(tab, tr("List account models"), lambda: self.load_models("chatgpt")).grid(row=10, column=1, sticky="w")
 
     def _options_tab(self, tab):
         tab.columnconfigure(1, weight=1)
-        self._entry(tab, 0, "Исходный язык (auto, ru, en…)", "source")
-        self._entry(tab, 1, "Язык перевода чата", "target")
-        self._entry(tab, 2, "Язык RP-реплики", "draft_target")
-        ttk.Checkbutton(tab, text="Стилизовать свою реплику с помощью модели",
+        ttk.Label(tab, text=tr("Interface language (after restart)")).grid(row=13, column=0, sticky="w", pady=4)
+        choices = ["auto", *LANGUAGES]
+        picker = ttk.Combobox(tab, state="readonly", values=[tr("Automatic (Windows)"), *LANGUAGES.values()])
+        picker.current(choices.index(self.values["ui_language"].get()))
+        picker.grid(row=13, column=1, sticky="ew")
+        picker.bind("<<ComboboxSelected>>", lambda _: self.values["ui_language"].set(choices[picker.current()]))
+        self._entry(tab, 0, tr("Source language (auto, ru, en…)"), "source")
+        self._entry(tab, 1, tr("Chat translation language"), "target")
+        self._entry(tab, 2, tr("RP message language"), "draft_target")
+        ttk.Checkbutton(tab, text=tr("Use the model to style my message"),
                         variable=self.values["rp"]).grid(row=3, columnspan=2, sticky="w")
-        self._entry(tab, 4, "Инструкция RP", "rp_prompt")
+        self._entry(tab, 4, tr("RP instruction"), "rp_prompt")
         ttk.Separator(tab).grid(row=5, columnspan=3, sticky="ew", pady=12)
-        self._entry(tab, 6, "Папка модели faster-whisper", "model_dir")
-        self._button(tab, "Обзор…", lambda: self._browse("model_dir")).grid(row=6, column=2, padx=4)
+        self._entry(tab, 6, tr("faster-whisper model folder"), "model_dir")
+        self._button(tab, tr("Browse…"), lambda: self._browse("model_dir")).grid(row=6, column=2, padx=4)
         downloads = ttk.Frame(tab)
         downloads.grid(row=7, column=1, columnspan=2, sticky="w", pady=(0, 6))
-        self.download_button = self._button(downloads, "Скачать Whisper small (486 МБ)", self.download_model)
+        self.download_button = self._button(downloads, tr("Download Whisper small (486 MB)"), self.download_model)
         self.download_button.grid(row=0, column=0)
         self.download_progress = tk.StringVar(self.root)
         ttk.Label(downloads, textvariable=self.download_progress).grid(row=0, column=1, padx=6)
-        self.cancel_download_button = self._button(downloads, "Отменить", self.cancel_download)
+        self.cancel_download_button = self._button(downloads, tr("Cancel"), self.cancel_download)
         self.cancel_download_button.grid(row=0, column=2)
         self.cancel_download_button.grid_remove()
-        ttk.Label(tab, text="Клавиша для записи").grid(row=8, column=0, sticky="w")
+        ttk.Label(tab, text=tr("Recording hotkey")).grid(row=8, column=0, sticky="w")
         ttk.Combobox(tab, values=HOTKEYS, state="readonly", textvariable=self.values["hotkey"],
                      width=7).grid(row=8, column=1, sticky="w")
         ttk.Separator(tab).grid(row=9, columnspan=3, sticky="ew", pady=12)
-        self._entry(tab, 10, "Журнал WoWChatLog.txt", "log_path")
-        self._button(tab, "Обзор…", lambda: self._browse("log_path")).grid(row=10, column=2, padx=4)
-        self.log_button = self._button(tab, "Читать новые строки", self.toggle_log)
+        self._entry(tab, 10, tr("WoWChatLog.txt chat log"), "log_path")
+        self._button(tab, tr("Browse…"), lambda: self._browse("log_path")).grid(row=10, column=2, padx=4)
+        self.log_button = self._button(tab, tr("Read new lines"), self.toggle_log)
         self.log_button.grid(row=11, column=1, sticky="w")
-        ttk.Checkbutton(tab, text="Озвучивать входящие переводы голосом Windows",
+        ttk.Checkbutton(tab, text=tr("Read incoming translations aloud with Windows"),
                         variable=self.values["speak_translations"]).grid(row=12, columnspan=3, sticky="w", pady=6)
 
     def _profile_tab(self, tab):
         tab.columnconfigure(1, weight=1)
-        ttk.Label(tab, text="Персонаж").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        ttk.Label(tab, text=tr("Character")).grid(row=0, column=0, sticky="w", padx=(0, 8))
         self.profile_name = ttk.Combobox(tab, postcommand=lambda: self._action(self._list_profiles))
         self.profile_name.grid(row=0, column=1, sticky="ew")
         self.profile_name.bind("<<ComboboxSelected>>", lambda _: self._action(self._load_profile))
-        self._button(tab, "Открыть", self._load_profile).grid(row=0, column=2, padx=4)
+        self._button(tab, tr("Open"), self._load_profile).grid(row=0, column=2, padx=4)
         self.profile_fields = {}
-        labels = (("biography", "История персонажа"), ("style", "Манера речи"),
-                  ("lore", "Сведения о мире"), ("glossary", "Глоссарий"))
+        labels = (("biography", tr("Character background")), ("style", tr("Speaking style")),
+                  ("lore", tr("World lore")), ("glossary", tr("Glossary")))
         for i, (key, label) in enumerate(labels, 1):
             ttk.Label(tab, text=label).grid(row=i, column=0, sticky="nw", pady=5)
             editor = tk.Text(tab, width=46, height=3, wrap="word", undo=True)
             editor.grid(row=i, column=1, columnspan=2, sticky="nsew", pady=4)
             tab.rowconfigure(i, weight=1)
             self.profile_fields[key] = editor
-        self._button(tab, "Сохранить профиль", self._save_profile).grid(row=5, column=1, sticky="w", pady=4)
+        self._button(tab, tr("Save profile"), self._save_profile).grid(row=5, column=1, sticky="w", pady=4)
 
     def _list_profiles(self):
         self.profile_name.configure(values=self.memory.characters())
@@ -238,13 +257,13 @@ class App:
 
         def saved(_):
             self._list_profiles()
-            self.status.set(f"Профиль {profile.character} сохранён.")
+            self.status.set(tr("Saved profile {0}.", profile.character))
 
-        self._run("Сохранение профиля…", lambda: self.memory.save_profile(profile), saved)
+        self._run(tr("Saving profile…"), lambda: self.memory.save_profile(profile), saved)
 
     def _browse(self, name):
         path = (filedialog.askdirectory(parent=self.root) if name == "model_dir"
-                else filedialog.askopenfilename(parent=self.root, filetypes=[("Журнал чата", "*.txt"), ("Все файлы", "*")]))
+                else filedialog.askopenfilename(parent=self.root, filetypes=[(tr("Chat log"), "*.txt"), (tr("All files"), "*")]))
         if path:
             self.values[name].set(path)
 
@@ -252,7 +271,7 @@ class App:
         if self.download_stop is not None:
             self.download_stop.set()
             self.cancel_download_button.state(["disabled"])
-            self.download_progress.set("Отмена…")
+            self.download_progress.set(tr("Cancelling…"))
 
     def download_model(self):
         if self.download_stop is not None:
@@ -262,7 +281,7 @@ class App:
         self.download_button.state(["disabled"])
         self.cancel_download_button.state(["!disabled"])
         self.cancel_download_button.grid()
-        self.download_progress.set("Подготовка…")
+        self.download_progress.set(tr("Preparing…"))
 
         def show_progress(percent):
             if not stopped.is_set():
@@ -274,29 +293,29 @@ class App:
             self.cancel_download_button.grid_remove()
             self.download_progress.set("")
             if stopped.is_set():
-                self.status.set("Скачивание модели отменено.")
+                self.status.set(tr("Model download cancelled."))
             elif error:
-                self.status.set(f"Не удалось скачать модель. {error}")
+                self.status.set(tr("Could not download the model. {0}", error))
             elif self.values["model_dir"].get() != previous:
-                self.status.set(f"Whisper small готова в {path}. В настройках выбрана другая папка.")
+                self.status.set(tr("Whisper small is ready in {0}. A different folder is selected in settings.", path))
             else:
                 self.values["model_dir"].set(str(path))
                 try:
                     saved = Settings.load(self.settings_path)
                     replace(saved, model_dir=str(path)).save(self.settings_path)
                 except (ValueError, OSError) as exc:
-                    self.status.set(f"Модель выбрана для этого сеанса. Не удалось сохранить путь. {exc}")
+                    self.status.set(tr("The model is selected for this session. Could not save the path. {0}", exc))
                     return
                 if self.voice_stop is None:
-                    self.status.set("Whisper small готова. Можно включить микрофон.")
+                    self.status.set(tr("Whisper small is ready. You can enable the microphone."))
                 else:
-                    self.status.set("Whisper small готова. Для смены модели выключите и снова включите микрофон.")
+                    self.status.set(tr("Whisper small is ready. Restart the microphone to switch models."))
 
         def worker():
             try:
                 path = download_asr_model(self.directory, stopped, lambda percent: self._post(show_progress, percent))
             except Exception as exc:
-                self._post(finished, None, str(exc) or "Повторите скачивание.")
+                self._post(finished, None, str(exc) or tr("Try the download again."))
             else:
                 self._post(finished, path, None)
 
@@ -325,7 +344,8 @@ class App:
                 path.unlink(missing_ok=True)
             self.saved_key = self.key.get()
         settings.save(self.settings_path)
-        self.status.set("Настройки сохранены.")
+        self.status.set(tr("Restart the assistant to use the selected language.") if settings.ui_language != self.startup_language
+                        else tr("Settings saved."))
 
     def _post(self, callback, *args):
         if not self.closing.is_set():
@@ -345,7 +365,7 @@ class App:
 
     def _run(self, status, work, success, failure=None):
         if self.busy:
-            self.status.set("Дождитесь завершения текущего запроса.")
+            self.status.set(tr("Wait for the current request to finish."))
             return
         self.busy = True
         self.account_picker.configure(state="disabled")
@@ -360,7 +380,7 @@ class App:
             try:
                 result = work()
             except Exception as exc:
-                self._post(finish, failure or self.status.set, f"Не удалось выполнить запрос. {exc}")
+                self._post(finish, failure or self.status.set, tr("Request failed. {0}", exc))
             else:
                 self._post(finish, success, result)
 
@@ -368,12 +388,44 @@ class App:
 
     def _poll_clipboard(self):
         try:
-            if self.exchange.poll():
-                self.sounds.submit(play_cue, "received")
+            packet = self.exchange.read_new()
+            if packet is not None:
+                self.transactions.progress("loading")
+                stamp = datetime.now()
+                self.clipboard_id = self.root.after_idle(lambda: self._accept_packet(packet, stamp))
+                return
         except ClipboardBusy:
             pass
         except Exception as exc:
-            self.status.set(f"Ошибка чтения запроса. {exc}")
+            self.status.set(tr("Could not read the request. {0}", exc))
+        self._finish_poll()
+
+    def _accept_packet(self, packet, stamp):
+        try:
+            request = Request.parse(packet)
+            key = "R-" + request.id
+            row = self.transactions.rows.get(key)
+            if row and Request.parse(row.request) != request:
+                raise ValueError(tr("This request ID already belongs to different metadata."))
+            if self.exchange.enqueue(request, packet):
+                if row is None:
+                    row = Transaction(key, OPERATION_LABELS[request.operation], request.author or request.character,
+                                      request.body or request.original, channel=request.channel)
+                row.request = packet
+                self.transactions.update(row, "loading", stamp=stamp)
+                self.transactions.update(row, "queued")
+                self.sounds.submit(play_cue, "received")
+            elif row:
+                row.request = packet
+                self.transactions.progress(row.state, row)
+        except ValueError as exc:
+            row = Transaction(f"Q-{self.exchange.sequence}", "Invalid request", request=packet)
+            self.transactions.update(row, "loading", stamp=stamp)
+            self.transactions.update(row, "failed", error=str(exc))
+            self.status.set(tr("Could not read the request. {0}", exc))
+        self._finish_poll()
+
+    def _finish_poll(self):
         try:
             self._advance_requests()
         except ClipboardBusy:
@@ -387,10 +439,13 @@ class App:
             result, fresh = self.delivery
             placed = self.exchange.publish(result)
             self.delivery = None
-            if placed:
-                self.status.set("Результат в буфере. Нажмите Ctrl+V в окне перевода игры.")
+            row = self.transactions.rows["R-" + result.id]
+            if placed or row.state == "delivered":
+                self.transactions.update(row, "delivered")
+                self.status.set(tr("Result copied. Press Ctrl+V in the in-game translation window."))
             else:
-                self.status.set("Буфер изменился. Результат сохранён в «Готово для игры».")
+                self.transactions.update(row, "manual")
+                self.status.set(tr("Clipboard changed. The result is saved in Ready for game."))
             self.sounds.submit(play_cue, "ready")
             if fresh and (result.operation == "translate" or result.operation in REPLY_OPERATIONS):
                 self._queue_speech(result.texts[0])
@@ -411,19 +466,25 @@ class App:
             return None
 
     def _request_failed(self, message):
+        if self.exchange.active:
+            row = self.transactions.rows.get("R-" + self.exchange.active.request.id)
+            if row:
+                self.transactions.update(row, "failed", error=message)
         self.exchange.active = self.delivery = self.recorded = None
         self.awaiting_voice = False
         self._take_voice_binding()
-        self.status.set(f"{message} Для повтора скопируйте запрос ещё раз.")
+        self.status.set(tr("{0} Copy the request again to retry.", message))
 
     def _process_request(self, request, words=None):
         settings, key = self.settings(), self.key.get()
         plan_ready = bool(self.plan_models)
+        transaction = self.transactions.rows["R-" + request.id]
 
         def generate(profile, history):
+            self._post(self.transactions.update, transaction, "translating")
             settings.validate_connection()
             if settings.provider == "chatgpt" and not plan_ready:
-                raise ValueError("Получите список моделей аккаунта во вкладке подключения.")
+                raise ValueError(tr("Get the account model list on the Connection tab."))
             translator = Translator(self._provider(settings, key), settings)
             return translator.respond(request, profile, history, words)
 
@@ -436,25 +497,26 @@ class App:
             result, fresh = outcome
             if result is None:
                 if self.voice_stop and self.voice_stop.is_set():
-                    self._request_failed("Микрофон отключается.")
+                    self._request_failed(tr("Microphone is stopping."))
                     return
                 self.awaiting_voice = True
+                self.transactions.update(transaction, "voice")
                 self.voice_binding.put(request.id)
                 if self.voice_stop is None:
                     self.toggle_voice()
                 else:
-                    self.status.set("Запрос принят. Удерживайте клавишу микрофона и продиктуйте реплику.")
+                    self.status.set(tr("Request received. Hold the microphone key and dictate your message."))
                 return
             self.delivery = result, fresh
             key = "R-" + result.id
-            if key not in self.outputs:
-                self.outputs[key] = result
-                self.outgoing.insert("", "end", iid=key, values=(OPERATION_LABELS[result.operation],
-                                     request.channel, request.author, " / ".join(result.texts)))
+            self.outputs[key] = result
+            transaction.result = result.packet()
+            transaction.summary = " / ".join(result.texts)
+            self.transactions.update(transaction, "publishing")
             self.outgoing.selection_set(key)
             self.outgoing.see(key)
 
-        self._run(f"{OPERATION_LABELS[request.operation]} · {request.character}…", work, ready, self._request_failed)
+        self._run(f"{tr(OPERATION_LABELS[request.operation])} · {request.character}…", work, ready, self._request_failed)
 
     def _speech_changed(self, *_):
         self.speech_stop.set()
@@ -468,7 +530,7 @@ class App:
         try:
             speak_translation(text, stopped)
         except Exception as exc:
-            self._post(self.status.set, f"Перевод сохранён. Не удалось озвучить его. {exc}")
+            self._post(self.status.set, tr("Translation saved. Could not read it aloud. {0}", exc))
 
     def _session(self):
         if self.plan is None:
@@ -522,9 +584,9 @@ class App:
             if self.values["provider"].get() == "chatgpt":
                 self.load_models()
             else:
-                self.status.set(f"Выполнен вход в ChatGPT — {label}.")
+                self.status.set(tr("Signed in to ChatGPT as {0}.", label))
 
-        self._run("Завершите вход в браузере.",
+        self._run(tr("Complete sign-in in your browser."),
                   lambda: self._session().sign_in(new=new, cancelled=self.closing), connected)
 
     def load_models(self, mode=None):
@@ -550,9 +612,9 @@ class App:
                 self.server_picker.configure(values=ids)
                 if ids and self.values["server_model"].get() not in ids:
                     self.server_picker.current(0)
-            self.status.set(f"Доступно моделей — {len(models)}." if models else "Провайдер вернул пустой список моделей.")
+            self.status.set(tr("Models available: {0}.", len(models)) if models else tr("The provider returned an empty model list."))
 
-        self._run("Загрузка моделей…", lambda: self._provider(settings, key).models(), loaded)
+        self._run(tr("Loading models…"), lambda: self._provider(settings, key).models(), loaded)
 
     def accept(self, records):
         added = self.inbox.add(records)
@@ -564,19 +626,22 @@ class App:
         try:
             packet = self.root.clipboard_get()
         except tk.TclError:
-            raise ValueError("Скопируйте пакет из поля экспорта аддона.") from None
+            raise ValueError(tr("Copy a packet from the addon's export field.")) from None
         rows = unpack(packet)
         added = self.accept(rows)
         self.incoming.selection_set([row.id for row in rows])
         self.incoming.see(rows[-1].id)
-        self.status.set(f"Добавлено реплик — {len(added)}.")
+        self.status.set(tr("Messages added: {0}.", len(added)))
 
     def _add_output(self, row):
         key = row.kind + "-" + row.id
         if key not in self.outputs:
             self.outputs[key] = row
-            kind = "Перевод" if row.kind == "T" else "Реплика"
-            self.outgoing.insert("", "end", iid=key, values=(kind, row.channel, row.author, row.text))
+            kind = "Translation" if row.kind == "T" else "Message"
+            source = self.inbox.records.get(row.id)
+            transaction = Transaction(key, kind, row.author, original=source.text if source else "",
+                                      result=pack([row]), summary=row.text, channel=row.channel)
+            self.transactions.update(transaction, "ready")
             if row.kind == "T":
                 self._queue_speech(row.text)
         self.outgoing.selection_set(key)
@@ -586,7 +651,7 @@ class App:
         settings = self.settings()
         settings.validate_connection()
         if settings.provider == "chatgpt" and not self.plan_models:
-            raise ValueError("Получите список моделей аккаунта во вкладке подключения.")
+            raise ValueError(tr("Get the account model list on the Connection tab."))
         return settings, self.key.get()
 
     def translate(self):
@@ -594,13 +659,13 @@ class App:
         if not selected:
             selected = [k for k in self.inbox.records if "T-" + k not in self.outputs][:MAX_ROWS]
         if not 1 <= len(selected) <= MAX_ROWS:
-            raise ValueError(f"Выберите от 1 до {MAX_ROWS} входящих реплик.")
+            raise ValueError(tr("Select between 1 and {0} incoming messages.", MAX_ROWS))
         rows = [self.inbox.records[k] for k in selected if "T-" + k not in self.outputs]
         output_keys = ["T-" + k for k in selected]
 
         def ready(_):
             self.outgoing.selection_set(output_keys)
-            self.status.set("Переводы готовы к копированию.")
+            self.status.set(tr("Translations are ready to copy."))
             if rows:
                 self.sounds.submit(play_cue, "ready")
 
@@ -616,7 +681,7 @@ class App:
                     break
                 self._post(self._add_output, translator.translate(row))
 
-        self._run("Идёт перевод…", work, ready)
+        self._run(tr("Translating…"), work, ready)
 
     def draft(self, *, original=False):
         text = self.editor.get("1.0", "end-1c")
@@ -629,15 +694,18 @@ class App:
 
         def ready(row):
             self._add_output(row)
-            self.status.set("Реплика готова к копированию.")
+            self.status.set(tr("The message is ready to copy."))
 
-        self._run("Подготовка реплики…", work, ready)
+        self._run(tr("Preparing message…"), work, ready)
 
     def copy(self):
-        rows = [self.outputs[key] for key in self.outgoing.selection()]
+        keys = self.outgoing.selection()
+        if not keys or any(key not in self.outputs for key in keys):
+            raise ValueError(tr("Select a finished result."))
+        rows = [self.outputs[key] for key in keys]
         if any(isinstance(row, Result) for row in rows):
             if len(rows) != 1:
-                raise ValueError("Выберите один результат запроса из игры.")
+                raise ValueError(tr("Select one result from an in-game request."))
             packet = rows[0].packet()
             command = "/fairp import"
         else:
@@ -645,25 +713,37 @@ class App:
             command = "/fairp legacyimport"
         self.root.clipboard_clear()
         self.root.clipboard_append(packet)
-        self.status.set(f"Скопировано результатов — {len(rows)}. Откройте {command} в игре.")
+        for key in keys:
+            self.transactions.update(self.transactions.rows[key], "delivered")
+        self.status.set(tr("Copied {0} result(s). Open {1} in game.", len(rows), command))
+
+    def _copy_packet(self, key, name):
+        row = self.transactions.rows[key]
+        packet = getattr(row, name)
+        if packet:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(packet)
+            if name == "result":
+                self.transactions.update(row, "delivered")
+            self.status.set(tr("Packet copied to the clipboard."))
 
     def toggle_log(self):
         if self.log_stop:
             self.log_stop.set()
             self.log_stop = None
-            self.log_button.configure(text="Читать новые строки")
-            self.status.set("Чтение журнала остановлено.")
+            self.log_button.configure(text=tr("Read new lines"))
+            self.status.set(tr("Chat log reading stopped."))
             return
         path = self.values["log_path"].get()
         if not path.strip():
-            raise ValueError("Выберите файл WoWChatLog.txt.")
+            raise ValueError(tr("Select the WoWChatLog.txt file."))
         stopped = self.log_stop = threading.Event()
-        self.log_button.configure(text="Остановить чтение")
-        self.status.set("Открытие журнала чата…")
+        self.log_button.configure(text=tr("Stop reading"))
+        self.status.set(tr("Opening chat log…"))
 
         def ready():
             if self.log_stop is stopped:
-                self.status.set("Ожидание новых строк журнала чата.")
+                self.status.set(tr("Waiting for new chat log lines."))
 
         def failed(message):
             if self.log_stop is stopped:
@@ -683,7 +763,7 @@ class App:
                     if rows:
                         self._post(received, rows)
             except OSError as exc:
-                self._post(failed, f"Не удалось прочитать журнал. {exc}")
+                self._post(failed, tr("Could not read the log. {0}", exc))
 
         threading.Thread(target=follow, daemon=True).start()
 
@@ -691,29 +771,29 @@ class App:
         if self.voice_stop:
             self.voice_stop.set()
             self.voice_button.configure(state="disabled")
-            self.status.set("Отключение микрофона…")
+            self.status.set(tr("Stopping microphone…"))
             return
         settings = self.settings()
         stopped = self.voice_stop = threading.Event()
-        self.voice_button.configure(text="Отключить микрофон")
-        self.status.set("Загрузка локальной модели речи…")
+        self.voice_button.configure(text=tr("Disable microphone"))
+        self.status.set(tr("Loading local speech model…"))
         last_error = ""
 
         def receive(kind, value):
             nonlocal last_error
             if kind == "finished":
                 self.voice_stop = None
-                self.voice_button.configure(text="Включить микрофон", state="normal")
+                self.voice_button.configure(text=tr("Enable microphone"), state="normal")
                 if self.awaiting_voice:
-                    self._request_failed(last_error or "Запись остановлена.")
-                if self.status.get() == "Отключение микрофона…":
-                    self.status.set("Микрофон отключён.")
+                    self._request_failed(last_error or tr("Recording stopped."))
+                if self.status.get() == tr("Stopping microphone…"):
+                    self.status.set(tr("Microphone disabled."))
             elif kind == "error":
                 last_error = value
                 self.status.set(value)
             elif not stopped.is_set():
                 if kind == "ready":
-                    self.status.set(f"Для записи удерживайте {value}.")
+                    self.status.set(tr("Hold {0} to record.", value))
                 elif kind in {"voice_result", "voice_error"}:
                     ticket, payload = value
                     active = self.exchange.active
@@ -732,7 +812,7 @@ class App:
                         self.editor.delete("1.0", "end")
                         self.transcript = value
                     self.editor.insert("end", text)
-                    self.status.set(f"Речь распознана ({language}). Проверьте свою реплику.")
+                    self.status.set(tr("Speech recognized ({0}). Review your message.", language))
 
         def notify(kind, value):
             if kind == "press":
@@ -743,7 +823,7 @@ class App:
             try:
                 run_voice(settings, stopped, notify)
             except Exception as exc:
-                notify("error", f"Не удалось включить микрофон. {exc}")
+                notify("error", tr("Could not enable the microphone. {0}", exc))
             finally:
                 notify("finished", None)
 

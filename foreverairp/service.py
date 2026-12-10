@@ -1,6 +1,7 @@
 import json
 import uuid
 
+from .i18n import tr
 from .settings import language_tag
 from .wire import MAX_TEXT, REPLY_OPERATIONS, Record, Result
 
@@ -18,7 +19,7 @@ class Translator:
     def _generate(self, text, source, target, style=None, *, operation="translate", contextual=False,
                   include_reply_translation=False):
         if not self.model.strip():
-            raise ValueError("Выберите модель во вкладке подключения.")
+            raise ValueError(tr("Select a model on the Connection tab."))
         language_tag(source, auto=True)
         language_tag(target)
         origin = "Detect the natural language of the input." if source == "auto" else f"The source language is {source}."
@@ -74,24 +75,24 @@ class Translator:
             texts = tuple(one_line(value) for value in values)
             detected = language_tag(data["language"]) if source == "auto" else source
         except (ValueError, KeyError, TypeError, AttributeError):
-            raise ValueError("Модель вернула ответ неверного формата. Повторите запрос или выберите другую модель.") from None
+            raise ValueError(tr("The model returned an invalid response format. Retry or select another model.")) from None
         if any(not value or len(value.encode("utf-8")) > MAX_TEXT for value in texts):
-            raise ValueError("Модель вернула пустую или слишком длинную реплику.")
+            raise ValueError(tr("The model returned an empty or oversized message."))
         return texts, detected
 
     def translate(self, record):
         record.validate()
         if record.kind != "C":
-            raise ValueError("Для перевода требуется входящее сообщение чата.")
+            raise ValueError(tr("Translation requires an incoming chat message."))
         (text,), language = self._generate(record.text, self.settings.source, self.settings.target)
         return Record("T", record.id, record.channel, record.author, language, text).validate()
 
     def draft(self, transcript, source=None, *, translate=False):
         text = one_line(transcript)
         if not text:
-            raise ValueError("Реплика пуста.")
+            raise ValueError(tr("The message is empty."))
         if len(text.encode("utf-8")) > MAX_TEXT:
-            raise ValueError(f"Реплика длиннее {MAX_TEXT} байт. Разделите её на части.")
+            raise ValueError(tr("Message exceeds {0} bytes. Split it into parts.", MAX_TEXT))
         language = language_tag(source or self.settings.source, auto=True)
         if translate or self.settings.rp:
             style = self.settings.rp_prompt if self.settings.rp else None
@@ -106,14 +107,17 @@ class Translator:
         utterance = request.body
         if request.operation == "voice":
             if not transcript:
-                raise ValueError("Запишите реплику горячей клавишей.")
+                raise ValueError(tr("Record your message with the hotkey."))
             utterance, source = transcript
             utterance = one_line(utterance)
             if not utterance or len(utterance.encode()) > MAX_TEXT:
-                raise ValueError("Голосовая реплика пуста или слишком длинна.")
-        outgoing = request.operation in {"suggest", "draft", "voice"}
+                raise ValueError(tr("The voice message is empty or too long."))
+        task = "draft" if request.operation == "draft_rp" else request.operation
+        outgoing = task in {"suggest", "draft", "voice"}
         target = self.settings.draft_target if outgoing else self.settings.target
-        use_style = request.operation == "reply_rp" or (outgoing and self.settings.rp)
+        # Journal and S1 drafts used the automatic RP setting. S2 drafts choose their style in the panel.
+        automatic_rp = task in {"suggest", "voice"} or (task == "draft" and request.session_version == 1)
+        use_style = request.operation in {"reply_rp", "draft_rp"} or (automatic_rp and self.settings.rp)
         style = (profile.style or self.settings.rp_prompt) if use_style else None
         content = {"character": profile.character, "biography": profile.biography, "lore": profile.lore,
                    "glossary": profile.glossary, "history": history}
@@ -125,7 +129,7 @@ class Translator:
         if utterance:
             content["utterance"] = utterance
         texts, detected = self._generate(json.dumps(content, ensure_ascii=False), source, target, style,
-                                         operation=request.operation, contextual=True,
+                                         operation=task, contextual=True,
                                          include_reply_translation=request.session_version == 2)
         incoming = request.operation == "translate" or request.operation in REPLY_OPERATIONS
         result = Result(request.id, request.operation, request.source_id, detected if incoming else target, texts)

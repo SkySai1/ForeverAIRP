@@ -5,6 +5,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
+from .i18n import tr
 from .network import open_url
 
 
@@ -20,26 +21,27 @@ def request(url, *, token="", data=None, content_type="application/json", accept
     except HTTPError as exc:
         code = exc.code
         exc.close()
-        hints = {401: "Проверьте ключ или войдите снова.", 403: "Проверьте доступ к модели.",
-                 429: "Достигнут лимит запросов или плана."}
-        raise ValueError(f"Сервер вернул HTTP {code}. {hints.get(code, 'Проверьте настройки сервера.')}") from None
+        hints = {401: tr("Check your key or sign in again."), 403: tr("Check model access."),
+                 429: tr("The request or plan limit has been reached.")}
+        hint = hints.get(code, tr("Check the server settings."))
+        raise ValueError(tr("Server returned HTTP {0}. {1}", code, hint)) from None
     except (TimeoutError, URLError, OSError) as exc:
-        raise ValueError("Не удалось подключиться к серверу. Проверьте адрес, соединение и настройки прокси.") from exc
+        raise ValueError(tr("Could not connect to the server. Check the address, connection and proxy settings.")) from exc
 
 
 def read_json(response):
     try:
         data = response.read(2_000_001)
     except OSError as exc:
-        raise ValueError("Не удалось дочитать ответ сервера. Проверьте соединение.") from exc
+        raise ValueError(tr("Could not finish reading the server response. Check your connection.")) from exc
     if len(data) > 2_000_000:
-        raise ValueError("Ответ сервера превышает допустимый размер.")
+        raise ValueError(tr("The server response exceeds the size limit."))
     try:
         result = json.loads(data)
     except ValueError as exc:
-        raise ValueError("Сервер вернул некорректный JSON.") from exc
+        raise ValueError(tr("Server returned invalid JSON.")) from exc
     if not isinstance(result, dict):
-        raise ValueError("Сервер вернул некорректный JSON.")
+        raise ValueError(tr("Server returned invalid JSON."))
     return result
 
 
@@ -56,7 +58,7 @@ class CompatibleServer:
         with request(self.url + "/models", token=self.key) as response:
             data = read_json(response)
         if not isinstance(data.get("data"), list):
-            raise ValueError("Сервер не вернул список моделей.")
+            raise ValueError(tr("Server did not return a model list."))
         return [(m["id"], m["id"]) for m in data["data"]
                 if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"].strip()]
 
@@ -68,9 +70,9 @@ class CompatibleServer:
         try:
             content = data["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError):
-            raise ValueError("Сервер не вернул сообщение модели.") from None
+            raise ValueError(tr("Server did not return a model message.")) from None
         if not isinstance(content, str) or not content.strip():
-            raise ValueError("Модель вернула пустой текст.")
+            raise ValueError(tr("The model returned empty text."))
         return content
 
 
@@ -84,10 +86,10 @@ def response_text(lines):
     chunks = iter(lambda: lines.readline(4_000_001), b"") if hasattr(lines, "readline") else lines
     for line in chunks:
         if time.monotonic() > deadline:
-            raise ValueError("Истекло время ожидания ответа ChatGPT.")
+            raise ValueError(tr("ChatGPT response timed out."))
         size += len(line)
         if size > 4_000_000:
-            raise ValueError("Поток ответа слишком большой.")
+            raise ValueError(tr("The response stream is too large."))
         line = line.decode("utf-8").rstrip("\r\n")
         if line.startswith("data:"):
             data_lines.append(line[5:].lstrip(" "))
@@ -100,13 +102,13 @@ def response_text(lines):
         try:
             event = json.loads(payload)
         except ValueError as exc:
-            raise ValueError("Повреждён поток ответа ChatGPT.") from exc
+            raise ValueError(tr("The ChatGPT response stream is damaged.")) from exc
         if not isinstance(event, dict):
-            raise ValueError("Повреждён поток ответа ChatGPT.")
+            raise ValueError(tr("The ChatGPT response stream is damaged."))
         kind = event.get("type")
         if kind == "response.output_text.delta":
             if not isinstance(event.get("delta"), str):
-                raise ValueError("В потоке ChatGPT отсутствует текст реплики.")
+                raise ValueError(tr("The ChatGPT stream contains no message text."))
             parts.append(event["delta"])
         elif kind == "response.completed":
             result = "".join(parts)
@@ -119,8 +121,8 @@ def response_text(lines):
                 return result
             break
         elif kind in {"error", "response.failed", "response.incomplete"}:
-            raise ValueError("ChatGPT прервал генерацию. Проверьте модель и лимит плана.")
-    raise ValueError("Ответ ChatGPT не завершён или не содержит текста.")
+            raise ValueError(tr("ChatGPT stopped generating. Check the model and plan limits."))
+    raise ValueError(tr("The ChatGPT response is incomplete or empty."))
 
 
 class ChatGPTPlan:
@@ -133,7 +135,7 @@ class ChatGPTPlan:
         with request(self.URL + "/models", token=self.session.token()) as response:
             data = read_json(response)
         if not isinstance(data.get("models"), list):
-            raise ValueError("ChatGPT не вернул каталог моделей аккаунта.")
+            raise ValueError(tr("ChatGPT did not return the account's model list."))
         return [(m["slug"], m.get("display_name") or m["slug"]) for m in data["models"]
                 if isinstance(m, dict) and m.get("visibility") == "list"
                 and isinstance(m.get("slug"), str) and m["slug"].strip()]
@@ -146,4 +148,4 @@ class ChatGPTPlan:
             try:
                 return response_text(response)
             except (OSError, UnicodeDecodeError) as exc:
-                raise ValueError("Не удалось прочитать ответ ChatGPT. Повторите запрос.") from exc
+                raise ValueError(tr("Could not read the ChatGPT response. Try again.")) from exc

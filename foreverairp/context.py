@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import astuple, dataclass
 
+from .i18n import tr
 from .wire import Result
 
 
@@ -54,9 +55,9 @@ class ContextStore:
     def save_profile(self, profile):
         name, *notes = astuple(profile)
         if not name.strip() or len(name.encode()) > 128 or any(ord(c) < 32 or ord(c) == 127 for c in name):
-            raise ValueError("Укажите имя профиля персонажа (до 128 байт).")
+            raise ValueError(tr("Enter a character profile name (up to 128 bytes)."))
         if any(len(note.encode()) > 4096 for note in notes):
-            raise ValueError("В каждом поле профиля помещается до 4096 байт UTF-8.")
+            raise ValueError(tr("Each profile field can contain up to 4096 UTF-8 bytes."))
         with self.database() as db:
             db.execute("INSERT OR REPLACE INTO profiles VALUES (?,?,?,?,?)", (name, *notes))
 
@@ -65,7 +66,7 @@ class ContextStore:
         row = db.execute("SELECT request, packet FROM results WHERE id=?", (request.id,)).fetchone()
         if row:
             if row[0] != request.packet():
-                raise ValueError("Идентификатор уже принадлежит другому запросу.")
+                raise ValueError(tr("This ID belongs to another request."))
             return Result.parse(row[1]).check_request(request)
         return None
 
@@ -88,7 +89,7 @@ class ContextStore:
                 previous = db.execute("SELECT channel, author, original FROM dialogue WHERE character=? AND source_id=?",
                                       key).fetchone()
                 if previous and previous != line:
-                    raise ValueError("Идентификатор исходной реплики уже занят другим текстом.")
+                    raise ValueError(tr("The source message ID already belongs to different text."))
                 if not request.session_id and request.author.strip():
                     channels = (("WHISPER", "WHISPER_OUT") if request.channel in {"WHISPER", "WHISPER_OUT"}
                                 else (request.channel, request.channel))

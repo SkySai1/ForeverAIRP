@@ -4,6 +4,7 @@ import ctypes
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from .i18n import tr
 from .wire import MAX_PACKET, REQUEST_MARK, Request
 
 
@@ -83,23 +84,28 @@ class ClipboardRequests:
         self.waiting = {}
         self.active = None
 
-    def poll(self):
+    def read_new(self):
         if self.clipboard.sequence() == self.sequence:
             return
         self.sequence, packet = self.clipboard.read()
-        if packet is None:
-            return
-        request = Request.parse(packet)
+        return packet
+
+    def poll(self):
+        packet = self.read_new()
+        if packet is not None:
+            return self.enqueue(Request.parse(packet), packet)
+
+    def enqueue(self, request, packet):
         previous = self.active if self.active and self.active.request.id == request.id else self.waiting.get(request.id)
         if previous:
             if previous.request != request:
-                raise ValueError("Разные запросы имеют одинаковый идентификатор.")
+                raise ValueError(tr("Different requests have the same ID."))
             previous.sequence, previous.packet = self.sequence, packet
         elif len(self.waiting) < 120:
             self.waiting[request.id] = ClipboardJob(request, self.sequence, packet)
             return True
         else:
-            raise ValueError("Очередь заполнена. Скопируйте запрос ещё раз после обработки.")
+            raise ValueError(tr("The queue is full. Copy the request again after processing."))
 
     def take(self):
         if self.active is None and self.waiting:

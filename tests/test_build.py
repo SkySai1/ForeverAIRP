@@ -74,6 +74,12 @@ class ExecutableTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.archive.extract(str(path)), (ROOT / path).read_bytes())
 
+    def test_all_interface_languages_are_bundled(self):
+        for lang in ("ru", "de", "fr", "es"):
+            path = Path("foreverairp", "locales", lang + ".json")
+            with self.subTest(language=lang):
+                self.assertEqual(self.archive.extract(str(path)), (ROOT / path).read_bytes())
+
     def test_window_icon_is_available_as_a_transparent_image(self):
         from PIL import Image
 

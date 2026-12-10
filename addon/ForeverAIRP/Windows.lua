@@ -1,4 +1,5 @@
 local _, A = ...
+local L = A.L
 
 local function label(parent, text, x, y, anchor)
     local font = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -28,7 +29,7 @@ local function window(name, title, w, h, x, y, anchor)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
-    label(f, title, 14, -12)
+    f.titleLabel = label(f, title, 14, -12)
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT")
     close:SetScript("OnClick", function() f:Hide() end)
@@ -49,10 +50,10 @@ end
 
 A.ui = {label = label, button = button, window = window}
 
-local chat = window("ForeverAIRPTranslations", "Переводы чата", 440, 265, -200, 125)
-local draft = window("ForeverAIRPDraft", "Реплика для чата", 440, 165, -200, -105)
-local transfer = window("ForeverAIRPTransfer", "Обмен с ассистентом", 450, 138, 150, 30)
-local journal = window("ForeverAIRPJournal", "Журнал реплик", 560, 440, 0, 40)
+local chat = window("ForeverAIRPTranslations", L("Chat translations"), 440, 265, -200, 125)
+local draft = window("ForeverAIRPDraft", L("Message for chat"), 440, 165, -200, -105)
+local transfer = window("ForeverAIRPTransfer", L("Assistant exchange"), 450, 138, 150, 30)
+local journal = window("ForeverAIRPJournal", L("Message journal"), 560, 440, 0, 40)
 transfer:SetFrameStrata("DIALOG")
 local status = label(transfer, "", 14, -38)
 local field = edit(transfer, 18, -62, 414, 26)
@@ -73,16 +74,16 @@ end)
 local selected, filter
 local function renderChat()
     lines:Clear()
-    filter:SetText(selected and A.literal(selected) or "Все каналы")
+    filter:SetText(selected and A.literal(selected) or L("All channels"))
     for _, row in ipairs(A.history) do
         if not selected or row.channel == selected then
-            local prefix = row.kind == "E" and "Объяснение · " or ""
+            local prefix = row.kind == "E" and L("Explanation · ") or ""
             lines:AddMessage(A.literal(string.format("%s[%s] %s (%s): %s", prefix, row.channel, row.author, row.language, row.text)))
         end
     end
 end
 
-filter = button(chat, "Все каналы", 12, 10, 170, function()
+filter = button(chat, L("All channels"), 12, 10, 170, function()
     local keys, channels = {}, {}
     for _, row in ipairs(A.history) do
         if not keys[row.channel] then channels[#channels + 1] = row.channel; keys[row.channel] = true end
@@ -114,7 +115,7 @@ end
 
 button(draft, "<", 12, 10, 40, function() showDraft(position - 1) end)
 button(draft, ">", 56, 10, 40, function() showDraft(position + 1) end)
-button(draft, "Вставить в чат", 105, 10, 155, function()
+button(draft, L("Insert in chat"), 105, 10, 155, function()
     local text = draftText:GetText():gsub("[%z\1-\31\127]", " ")
     local ok, err = A.insertDraft(text)
     page:SetText(ok and (position .. " / " .. #A.drafts) or err)
@@ -125,13 +126,13 @@ local function openTransfer(packet, info, legacy, immediate)
     allowLegacy, receiveOnPaste = legacy, immediate
     transfer:Show()
     field:SetText(packet or "")
-    status:SetText(info or "Вставьте результат (Ctrl+V) и нажмите «Принять».")
+    status:SetText(info or L("Paste the result (Ctrl+V) and click Accept."))
     field:SetFocus()
     field:HighlightText()
 end
 
 function A.openResultTransfer()
-    openTransfer(nil, "Вставьте результат из ассистента (Ctrl+V).", false, true)
+    openTransfer(nil, L("Paste the assistant's result (Ctrl+V)."), false, true)
 end
 
 local selectedRow, followLatest = nil, true
@@ -171,7 +172,7 @@ local function renderJournal()
         detail:AddMessage(A.literal(selectedRow.text))
         if selectedRow.result then detail:AddMessage(A.literal(selectedRow.result)) end
     else
-        detail:AddMessage(#A.journal == 0 and "Ожидание реплик игроков и NPC." or "Реплика для контекста не выбрана.")
+        detail:AddMessage(#A.journal == 0 and L("Waiting for player and NPC messages.") or L("No context message selected."))
     end
 end
 
@@ -185,27 +186,27 @@ for i = 1, pageSize do
 end
 button(journal, "<", 14, 249, 40, function() choose(math.max(1, pageStart - pageSize)) end)
 button(journal, ">", 58, 249, 40, function() choose(math.min(#A.journal, pageStart + pageSize)) end)
-button(journal, "Без контекста реплики", 105, 249, 195, function() choose(0) end)
-button(journal, "Последняя", 307, 249, 115, function() followLatest = true; renderJournal() end)
+button(journal, L("Without context"), 105, 249, 195, function() choose(0) end)
+button(journal, L("Latest"), 307, 249, 115, function() followLatest = true; renderJournal() end)
 
-label(journal, "Текст своей реплики", 18, -301)
+label(journal, L("My message text"), 18, -301)
 local ownText = edit(journal, 19, -321, 522, 24)
 ownText:SetMaxLetters(2048)
 local function request(op)
     local packet, err = A.request(op, selectedRow, op == "draft" and ownText:GetText() or "")
-    openTransfer(packet, err or ("Ctrl+C · " .. A.operations[op] .. " · После сигнала вставьте результат."))
+    openTransfer(packet, err or ("Ctrl+C · " .. A.operations[op] .. L(" · Paste the result after the sound.")))
 end
-button(journal, "Перевести", 14, 59, 102, function() request("translate") end)
-button(journal, "Объяснить", 120, 59, 104, function() request("explain") end)
-button(journal, "Варианты ответа", 228, 59, 140, function() request("suggest") end)
-button(journal, "Своя реплика", 372, 59, 111, function() request("draft") end)
-button(journal, "Голос", 487, 59, 60, function() request("voice") end)
-button(journal, "Вставить результат", 14, 17, 151, function() openTransfer() end)
-button(journal, "Повторить запрос", 169, 17, 143, function()
-    openTransfer(A.lastRequest, A.lastRequest and "Ctrl+C · Повторная доставка запроса." or "Сначала выберите операцию.")
+button(journal, L("Translate"), 14, 59, 102, function() request("translate") end)
+button(journal, L("Explain"), 120, 59, 104, function() request("explain") end)
+button(journal, L("Reply options"), 228, 59, 140, function() request("suggest") end)
+button(journal, L("My message"), 372, 59, 111, function() request("draft") end)
+button(journal, L("Voice"), 487, 59, 60, function() request("voice") end)
+button(journal, L("Paste result"), 14, 17, 151, function() openTransfer() end)
+button(journal, L("Retry request"), 169, 17, 143, function()
+    openTransfer(A.lastRequest, A.lastRequest and L("Ctrl+C · Resend request.") or L("Choose an operation first."))
 end)
-button(journal, "Переводы", 316, 17, 108, function() renderChat(); chat:Show() end)
-button(journal, "Черновики", 428, 17, 119, function() draft:Show() end)
+button(journal, L("Translations"), 316, 17, 108, function() renderChat(); chat:Show() end)
+button(journal, L("Drafts"), 428, 17, 119, function() draft:Show() end)
 
 local function openJournal()
     renderJournal()
@@ -217,15 +218,15 @@ function A.refreshJournal()
 end
 
 local function legacyExport()
-    openTransfer(A.export(), "Ctrl+C · В очереди: " .. #A.outbox .. " · Вытеснено: " .. A.dropped, true)
+    openTransfer(A.export(), L("Ctrl+C · Queued: ") .. #A.outbox .. L(" · Dropped: ") .. A.dropped, true)
 end
 
 function A.receivePacket(packet, legacy)
     if not legacy and A.codec.readable(packet) and packet:sub(1, 6) == "FARP1;" then
-        return nil, "Для пакета FARP1 откройте /fairp legacyimport."
+        return nil, L("For a FARP1 packet, open /fairp legacyimport.")
     end
     local count, newDraft, err, req = A.import(packet)
-    if not count then return nil, err or "Скопируйте готовый результат в ассистенте." end
+    if not count then return nil, err or L("Copy the finished result in the assistant.") end
     renderChat()
     A.refreshJournal()
     if req and req.fromPanel then
@@ -251,10 +252,10 @@ local function receive()
     transfer:Hide()
 end
 
-button(chat, "Журнал", 187, 10, 78, openJournal)
-button(chat, "Импорт", 269, 10, 78, function() openTransfer() end)
-button(chat, "Реплика", 351, 10, 78, function() draft:Show() end)
-button(transfer, "Принять", 14, 10, 105, receive)
+button(chat, L("Journal"), 187, 10, 78, openJournal)
+button(chat, L("Import"), 269, 10, 78, function() openTransfer() end)
+button(chat, L("Message"), 351, 10, 78, function() draft:Show() end)
+button(transfer, L("Accept"), 14, 10, 105, receive)
 field:SetScript("OnEnterPressed", receive)
 field:SetScript("OnTextChanged", function(_, userInput)
     if receiveOnPaste and userInput then receive() end
@@ -266,7 +267,7 @@ SlashCmdList.FOREVERAIRP = function(arg)
     elseif arg == "journal" then openJournal()
     elseif arg == "export" then A.exportTranslation()
     elseif arg == "legacy" then legacyExport()
-    elseif arg == "legacyimport" then openTransfer(nil, "Вставьте ручной пакет FARP1 и нажмите «Принять».", true)
+    elseif arg == "legacyimport" then openTransfer(nil, L("Paste a manual FARP1 packet and click Accept."), true)
     elseif arg == "import" then A.focusResult()
     elseif arg == "draft" then draft:Show()
     elseif arg == "history" then renderChat(); chat:Show()

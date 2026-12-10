@@ -21,4 +21,4 @@ foreverairp = "foreverairp.gui:main"
 packages = ["foreverairp"]
 
 [tool.setuptools.package-data]
-foreverairp = ["sounds/*.wav", "assets/*.png"]
+foreverairp = ["sounds/*.wav", "assets/*.png", "locales/*.json"]

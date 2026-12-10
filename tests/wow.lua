@@ -1,7 +1,22 @@
 -- Small FrameXML stand-in. The test runner loads the actual addon in TOC order.
+function GetLocale() return "ruRU" end
 local frames, filters, callbacks = {}, {}, {}
 local focused
 UISpecialFrames, SlashCmdList = {}, {}
+StaticPopupDialogs = {}
+function StaticPopup_Show(which, argument, _, data)
+    local info = assert(StaticPopupDialogs[which])
+    popup = {which = which, text = info.text:format(argument), data = data}
+    return popup
+end
+function StaticPopup_Hide(which)
+    if popup and popup.which == which then popup = nil end
+end
+function answerPopup(accept)
+    local dialog = assert(popup)
+    popup = nil
+    if accept then StaticPopupDialogs[dialog.which].OnAccept(dialog, dialog.data) end
+end
 ChatFontNormal = {}
 SECRET = {}
 function issecretvalue(value) return rawequal(value, SECRET) or value == "protected-value" end
@@ -15,7 +30,7 @@ C_EventUtils = {IsEventValid = function(event) return event ~= "CHAT_MSG_INSTANC
 
 local widget = {}
 for _, method in ipairs({"SetBackdrop", "SetClampedToScreen", "SetMovable", "SetBackdropBorderColor",
-    "EnableMouse", "RegisterForDrag", "SetAutoFocus", "SetUserPlaced", "SetWordWrap", "SetHitRectInsets",
+    "EnableMouse", "RegisterForDrag", "SetAutoFocus", "SetUserPlaced", "SetWordWrap",
     "SetFontObject", "SetFrameStrata", "SetMaxLetters", "SetJustifyH", "SetFading",
     "SetMaxLines", "EnableMouseWheel", "SetHighlightTexture", "SetOwner", "RegisterForClicks"}) do
     widget[method] = function() end
@@ -44,12 +59,14 @@ function widget:SetTexture(path) self.texture = path end
 function widget:SetFrameLevel(level) self.level = level end
 function widget:GetFrameLevel() return self.level or 1 end
 function widget:SetPoint(...) self.point = {...} end
+function widget:SetHitRectInsets(...) self.hitInsets = {...} end
 function widget:ClearAllPoints() self.point = nil end
 function widget:GetLeft() return self.left or 0 end
 function widget:GetTop() return self.top or 0 end
 function widget:StartMoving() self.moving = true end
 function widget:StopMovingOrSizing() self.moving = false end
 function widget:SetSize(w, h) self.width, self.height = w, h end
+function widget:SetWidth(w) self.width = w end
 function widget:SetHeight(h) self.height = h end
 function widget:GetHeight() return self.height or 40 end
 function widget:GetWidth() return self.width or 40 end

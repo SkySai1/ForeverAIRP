@@ -113,6 +113,148 @@ class SessionWindowTests(PanelCase):
         self.assertNotEqual(self.prepare().id, first.id)
 
 
+class SessionDeletionTests(PanelCase):
+    def delete(self):
+        self.click("Удалить сеанс")
+        self.g.answerPopup(True)
+
+    def visible_tabs(self):
+        return [tab.text for tab in self.game.addon.translationUI.tabs.values() if tab.shown]
+
+    def test_cancel_keeps_selected_line_history_and_request(self):
+        self.select()
+        query = self.prepare()
+        self.click("История")
+        self.click("Удалить сеанс")
+        self.assertIn("сеанс 1", self.g.popup.text)
+        self.g.answerPopup(False)
+        self.assertEqual(self.visible_tabs(), ["Сеанс 1"])
+        self.assertEqual((self.game.technical.text, self.history.messages[1]), (query.packet(), "Страж · Tea?"))
+        self.result(query, "Чай?", "Yes!")
+        self.assertEqual(self.game.reply.text, "Yes!")
+
+    def test_removing_middle_tab_preserves_numbers_paging_and_neighbor_drafts(self):
+        self.game.command("")
+        for number in range(2, 6):
+            self.click("+")
+            self.click("Своя реплика")
+            self.game.source.edit(self.game.source, str(number))
+        self.click("<")  # The third tab is now active.
+        self.delete()
+        self.assertEqual(self.visible_tabs(), ["Сеанс 1", "Сеанс 2", "Сеанс 4"])
+        self.assertEqual(self.game.source.text, "4")
+        self.click(">")
+        self.assertEqual(self.game.source.text, "5")
+        self.click("+")
+        self.assertEqual(self.visible_tabs(), ["Сеанс 5", "Сеанс 6"])
+        self.delete()
+        self.assertEqual(self.game.source.text, "5")
+
+    def test_removing_final_tab_opens_a_fresh_empty_conversation(self):
+        self.select()
+        self.share.fire(self.share, "OnClick")
+        query = self.prepare()
+        self.click("История")
+        self.delete()
+        self.assertEqual(self.visible_tabs(), ["Сеанс 2"])
+        self.assertFalse(self.game.source.text or self.game.technical.text or self.share.checked)
+        self.assertIn("пока нет", self.history.messages[1])
+        self.assertIsNone(self.game.addon.lastRequest)
+        self.game.pen()
+        self.assertNotEqual(self.prepare().session_id, query.session_id)
+
+    def test_deleted_requests_and_reviews_cannot_deliver_into_a_surviving_tab(self):
+        self.select()
+        deleted = self.prepare()
+        self.edit("A review to forget")
+        review = self.prepare("Перевести ответ")
+        self.click("Своя реплика")
+        self.game.source.edit(self.game.source, "До встречи")
+        own = self.prepare("Перевести RP")
+        self.click("+")
+        self.game.pen()
+        survivor = self.prepare()
+        self.click("Сеанс 1")
+        self.delete()
+        for old, values in ((deleted, ("Old", "Wrong reply")), (review, ("Old review",)), (own, ("Old draft",))):
+            self.result(old, *values)
+            self.assertEqual(self.game.technical.text, survivor.packet())
+            self.assertIn("Нет соответствующего запроса", self.game.addon.translationUI.status.text)
+        self.assertEqual((len(self.game.addon.history), len(self.game.addon.drafts)), (0, 0))
+        self.result(survivor, "Чай?", "Yes!")
+        self.assertEqual(self.game.reply.text, "Yes!")
+
+    def test_stale_confirmation_cannot_remove_the_newly_selected_tab(self):
+        self.select()
+        first = self.prepare()
+        self.click("+")
+        self.click("Удалить сеанс")
+        dialog = self.g.popup
+        self.click("Сеанс 1")
+        self.assertIsNone(self.g.popup)
+        self.g.StaticPopupDialogs[dialog.which].OnAccept(dialog, dialog.data)
+        self.assertEqual(self.visible_tabs(), ["Сеанс 1", "Сеанс 2"])
+        self.assertEqual(self.game.technical.text, first.packet())
+
+
+class ModeSelectionTests(PanelCase):
+    def assert_mode(self, own):
+        layout = self.game.addon.translationUI
+        for button, label, selected in ((layout.chatMode, "Реплика из чата", not own),
+                                        (layout.ownMode, "Своя реплика", own)):
+            self.assertTrue(button.IsVisible(button))
+            self.assertEqual((button.text, button.mark.shown, button.locked), (label, selected, selected))
+        self.assertEqual(self.panel.titleLabel.text, "Своя реплика" if own else "Перевод чата")
+
+    def test_empty_tab_identifies_chat_mode_and_offers_both_choices(self):
+        self.game.command("")
+        self.assert_mode(False)
+        self.click("Своя реплика")
+        self.assert_mode(True)
+        self.assertTrue(self.game.source.editable and self.game.source.focus)
+
+    def test_reselecting_active_mode_keeps_the_request_selected(self):
+        self.select()
+        query = self.prepare()
+        self.click("Реплика из чата")
+        self.assertTrue(self.game.technical.focus and self.game.technical.highlight)
+        self.assertEqual(self.game.technical.text, query.packet())
+        self.click("Своя реплика")
+        self.game.source.edit(self.game.source, "Черновик")
+        self.click("Своя реплика")
+        self.assert_mode(True)
+        self.assertEqual(self.game.source.text, "Черновик")
+
+    def test_each_session_restores_its_own_mode_indicator(self):
+        self.game.command("")
+        self.click("Своя реплика")
+        self.click("+")
+        self.assert_mode(False)
+        self.click("Сеанс 1")
+        self.assert_mode(True)
+        self.click("Сеанс 2")
+        self.assert_mode(False)
+
+    def test_pencil_selects_chat_mode_and_preserves_unsent_own_text(self):
+        self.game.command("")
+        self.click("Своя реплика")
+        self.game.source.edit(self.game.source, "Ещё пишу")
+        self.select()
+        self.assert_mode(False)
+        self.assertEqual(self.game.source.text, "Tea?")
+        self.click("Своя реплика")
+        self.assert_mode(True)
+        self.assertEqual(self.game.source.text, "Ещё пишу")
+
+    def test_collapsed_title_identifies_mode_and_restore_keeps_both_choices(self):
+        self.game.command("")
+        self.click("Своя реплика")
+        self.click("–")
+        self.assertEqual(self.panel.titleLabel.text, "Своя реплика")
+        self.click("+")
+        self.assert_mode(True)
+
+
 class CollapseTests(PanelCase):
     def test_collapse_leaves_title_and_restore_button_visible(self):
         self.select()
@@ -162,7 +304,7 @@ class CollapseTests(PanelCase):
 
 
 class PanelErgonomicsTests(PanelCase):
-    def test_empty_tab_explains_the_pencil_and_expands_only_after_selection(self):
+    def test_empty_tab_explains_the_pencil_and_keeps_its_size_after_selection(self):
         self.game.command("")
         layout = self.game.addon.translationUI
         empty_height = self.panel.height
@@ -171,7 +313,7 @@ class PanelErgonomicsTests(PanelCase):
         self.assertFalse(self.game.source.IsVisible(self.game.source))
         self.assertFalse(layout.send.IsVisible(layout.send))
         self.select()
-        self.assertGreater(self.panel.height, empty_height)
+        self.assertEqual(self.panel.height, empty_height)
         self.assertFalse(layout.emptyTitle.shown)
         self.assertTrue(self.game.source.IsVisible(self.game.source))
         self.click("+")
@@ -227,6 +369,84 @@ class PanelErgonomicsTests(PanelCase):
         self.assertFalse(self.game.translation.IsVisible(self.game.translation))
         self.game.field.edit(self.game.field, "invalid")
         self.assertTrue(self.game.transfer.shown and self.game.field.focus and self.game.field.highlight)
+
+
+class FixedPanelSizeTests(PanelCase):
+    def setUp(self):
+        super().setUp()
+        self.game.command("")
+        self.size = (self.panel.width, self.panel.height)
+
+    def assert_expanded_size(self):
+        self.assertEqual((self.panel.width, self.panel.height), self.size)
+
+    def test_long_incoming_line_and_reply_keep_the_empty_window_dimensions(self):
+        self.select("Я" * 1024)
+        self.assert_expanded_size()
+        self.result(self.prepare(), "T" * 2048, "R" * 2048, "П" * 1024)
+        self.assert_expanded_size()
+        self.click("+")
+        self.assert_expanded_size()
+
+    def test_own_fields_use_the_window_width_and_revert_to_columns_for_chat(self):
+        self.select()
+        source, translation = self.game.source, self.game.translation
+        column_width = source.area.width
+        self.click("Своя реплика")
+        self.game.source.edit(self.game.source, "д" * 1024)
+        self.result(self.prepare("Перевести RP"), "T" * 2048)
+        self.assert_expanded_size()
+        self.assertGreater(source.area.width, column_width)
+        self.assertEqual((source.area.width, source.area.point[2]), (translation.area.width, translation.area.point[2]))
+        self.assertLess(translation.area.point[3], source.area.point[3] - source.area.height)
+        self.click("Реплика из чата")
+        self.assertEqual((source.area.width, translation.area.width), (column_width, column_width))
+        self.assert_expanded_size()
+
+    def test_wheel_over_either_editor_or_viewport_scrolls_only_that_field_and_clamps(self):
+        self.select("long " * 400)
+        field = self.game.source
+        viewport = field.viewport
+        viewport.scrollRange = 55
+        field.fire(field, "OnMouseWheel", -1)
+        self.assertEqual(viewport.scroll, 24)
+        viewport.fire(viewport, "OnMouseWheel", -5)
+        self.assertEqual(viewport.scroll, 55)
+        field.fire(field, "OnMouseWheel", 5)
+        self.assertEqual(viewport.scroll, 0)
+        self.assertEqual(self.game.translation.viewport.GetVerticalScroll(self.game.translation.viewport), 0)
+        self.assert_expanded_size()
+
+    def test_scrolled_cursor_and_replacing_a_long_line_never_resize_the_window(self):
+        self.select("long " * 400)
+        field = self.game.source
+        viewport = field.viewport
+        viewport.height = 52
+        field.fire(field, "OnCursorChanged", 0, -180, 1, 14)
+        self.assertEqual(viewport.scroll, 142)
+        self.select("Short line")
+        self.assertEqual(viewport.scroll, 0)
+        self.assert_expanded_size()
+
+    def test_scrolled_editor_hit_area_stays_inside_its_field(self):
+        self.select("long " * 400)
+        field = self.game.source
+        viewport = field.viewport
+        field.height, viewport.height, viewport.scroll = 180, 52, 48
+        viewport.fire(viewport, "OnVerticalScroll", 48)
+        self.assertEqual(tuple(field.hitInsets.values()), (0, 0, 48, 80))
+        field.height, viewport.scroll = 18, 0
+        viewport.fire(viewport, "OnScrollRangeChanged", 0, 0)
+        self.assertEqual(tuple(field.hitInsets.values()), (0, 0, 0, 0))
+
+    def test_only_explicit_collapse_changes_height_and_restores_the_original_size(self):
+        for mode in ("Реплика из чата", "Своя реплика"):
+            self.click(mode)
+            self.click("–")
+            self.assertLess(self.panel.height, self.size[1])
+            self.assertEqual(self.panel.width, self.size[0])
+            self.click("+")
+            self.assert_expanded_size()
 
 
 class ReplyReviewTests(PanelCase):

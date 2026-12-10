@@ -1,6 +1,7 @@
 local addonName, A = ...
+local L = A.L
 local ui, panel = A.ui, ForeverAIRPTranslation
-local settings = ui.window("ForeverAIRPSettings", "ForeverAIRP · Настройки", 330, 114, 0, 0)
+local settings = ui.window("ForeverAIRPSettings", L("ForeverAIRP · Settings"), 330, 114, 0, 0)
 settings:SetFrameStrata("DIALOG")
 local db
 
@@ -13,10 +14,10 @@ local function checkbox(name, label, y, click)
     check:SetScript("OnClick", click)
     return check
 end
-local visible = checkbox("ForeverAIRPShowPanel", "Показывать окно перевода", -35, function(self)
+local visible = checkbox("ForeverAIRPShowPanel", L("Show translation window"), -35, function(self)
     if self:GetChecked() then A.openTranslation() else A.hideTranslation() end
 end)
-local defaultHistory = checkbox("ForeverAIRPDefaultHistory", "Передавать историю в новых сеансах", -68, function(self)
+local defaultHistory = checkbox("ForeverAIRPDefaultHistory", L("Include history in new sessions"), -68, function(self)
     db.shareHistory = not not self:GetChecked()
 end)
 function A.openSettings() settings:Show() end
@@ -99,7 +100,7 @@ local function minimapButton()
     end)
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText("ForeverAIRP\nЛевая кнопка — перевод\nПравая кнопка — настройки\nПеретащите значок вдоль рамки.")
+        GameTooltip:SetText(L("ForeverAIRP\nLeft-click to translate\nRight-click for settings\nDrag around the minimap rim."))
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)

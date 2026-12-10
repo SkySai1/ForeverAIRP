@@ -10,6 +10,27 @@ from support import Game, GuiCase
 
 
 class ExchangeTests(GuiCase):
+    def test_french_game_request_through_http_has_copyable_metadata_in_russian_transaction_view(self):
+        calls = self.connect_server(lambda *_: {"language": "fr", "text": "Привет, друг!"})
+        game = Game(before_load='function GetLocale() return "frFR" end')
+        game.capture("Salut, mon ami !", "Éloïse")
+        game.pen()
+        game.click(game.panel, "Traduire")
+        packet = game.technical.text
+        self.clipboard.put(packet)
+        self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
+        key, = self.app.outgoing.get_children()
+        log = self.app.transactions
+        log.open(key)
+        self.assertIn("Доставлено", log.heading.cget("text"))
+        row = log.rows[key]
+        self.assertEqual((row.original, row.author, row.request, row.result),
+                         ("Salut, mon ami !", "Éloïse", packet, self.clipboard.text))
+        with patch.object(self.root, "clipboard_clear"), patch.object(self.root, "clipboard_append") as put:
+            log.copy_buttons["result"].invoke()
+        game.deliver(put.call_args.args[0])
+        self.assertEqual((len(calls), game.translation.text, game.g.sent), (1, "Привет, друг!", 0))
+
     def test_chatgpt_plan_translates_the_selected_line_as_one_user_message(self):
         self.app.values["provider"].set("chatgpt")
         self.app.values["plan_model"].set("plan-model")
@@ -278,3 +299,42 @@ class ExchangeTests(GuiCase):
         self.assertEqual(second["history"], [{"author": user["character"], "text": "Venez près du feu."}])
         self.assertNotIn("selected", second)
         self.assertEqual(self.heard(), ["received", "ready"] * 2)
+
+    def test_explicit_compose_styles_round_trip_through_lua_clipboard_and_http(self):
+        style = "Говори голосом дозорной."
+
+        def respond(instruction, content):
+            text = "*Salutes.* I stand ready." if style in instruction else "I'm ready."
+            return {"language": "ru", "text": text}
+
+        calls = self.connect_server(respond)
+        self.app.values["rp_prompt"].set(style)
+        self.app.values["draft_target"].set("en")
+        game = Game()
+        game.capture("Ready?", "Дозорный")
+        game.pen()
+        game.click(game.panel, "Своя реплика")
+        share = game.g.ForeverAIRPShareHistory
+        share.fire(share, "OnClick")
+        game.source.edit(game.source, "Я готова.")
+        for action, auto, op, expected in (("Перевести", True, "draft", "I'm ready."),
+                                           ("Перевести RP", False, "draft_rp", "*Salutes.* I stand ready.")):
+            self.app.values["rp"].set(auto)
+            game.click(game.panel, action)
+            query = Request.parse(game.technical.text)
+            self.assertEqual((query.operation, query.source_id), (op, ""))
+            self.clipboard.put(query.packet())
+            self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
+            game.technical.edit(game.technical, self.clipboard.text)
+            self.assertEqual((game.translation.text, game.source.text), (expected, "Я готова."))
+            payload = json.loads(calls[-1][1]["messages"][1]["content"])
+            self.assertEqual(payload["history"], [{"author": "Дозорный", "text": "Ready?"}])
+            self.assertEqual(payload["utterance"], "Я готова.")
+            self.assertNotIn("selected", payload)
+        self.clipboard.put(query.packet())
+        self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
+        self.assertEqual(len(calls), 2)
+        game.technical.edit(game.technical, self.clipboard.text)
+        self.assertIsNone(game.g.activeChat)
+        game.click(game.panel, "Отправить в чат")
+        self.assertEqual((game.g.activeChat.text, game.g.sent), ("*Salutes.* I stand ready.", 0))

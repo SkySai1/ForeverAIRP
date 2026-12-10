@@ -1,4 +1,5 @@
 local _, A = ...
+local L = A.L
 
 A.outbox, A.history, A.drafts, A.journal = {}, {}, {}, {}
 A.dropped = 0
@@ -218,24 +219,24 @@ function A.import(packet)
 end
 
 function A.insertDraft(text, requireEmpty)
-    if not readable(text) or not hasText(text) then return nil, "Выберите реплику." end
-    if not validUTF8(text) or text:find("[%z\1-\31\127]") then return nil, "Ответ должен помещаться в одну строку." end
-    if text:match("^%s*/") then return nil, "Реплика начинается с команды. Отредактируйте её." end
+    if not readable(text) or not hasText(text) then return nil, L("Choose a message.") end
+    if not validUTF8(text) or text:find("[%z\1-\31\127]") then return nil, L("The reply must fit on one line.") end
+    if text:match("^%s*/") then return nil, L("The message starts with a command. Edit it first.") end
     local plain = A.literal(text)
     local getActive = ChatFrameUtil and ChatFrameUtil.GetActiveWindow or ChatEdit_GetActiveWindow
     local openChat = ChatFrameUtil and ChatFrameUtil.OpenChat or ChatFrame_OpenChat
     if not getActive or not openChat then
-        return nil, "Поле ввода чата недоступно."
+        return nil, L("Chat input is unavailable.")
     end
     local box = getActive()
     local current = ""
     if box then
         current = box:GetText()
-        if not readable(current) then return nil, "Текст поля чата недоступен." end
+        if not readable(current) then return nil, L("Chat input text is unavailable.") end
     end
-    if requireEmpty and current ~= "" then return nil, "Сначала отправьте или освободите поле чата." end
+    if requireEmpty and current ~= "" then return nil, L("Send or clear the current chat input first.") end
     if current:match("^%s*/") or #current + #plain > 255 then
-        return nil, "Проверьте содержимое поля чата и длину реплики (255 байт)."
+        return nil, L("Check the chat input and message length (255 bytes).")
     end
     if box then
         box:Insert(plain)
@@ -248,7 +249,7 @@ end
 
 function A.insertReplyPart(text, index, requireEmpty)
     if not readable(text) or #text > 2048 or not validUTF8(text) or text:find("[%z\1-\31\127]") then
-        return nil, "Ответ должен быть одной строкой до 2048 байт."
+        return nil, L("The reply must be one line of at most 2048 bytes.")
     end
     local parts = #A.literal(text) > 255 and splitDraft(text) or {text}
     local ok, err = A.insertDraft(parts[index], requireEmpty or #parts > 1)

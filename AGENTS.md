@@ -1,62 +1,69 @@
-# Разработка ForeverAIRP
+# Developing ForeverAIRP
 
-ForeverAIRP состоит из аддона для World of Warcraft Forever и отдельного Windows-приложения. Аддон владеет игровыми событиями, окнами и полем ввода чата. Ассистент владеет подключениями к моделям, настройками языков, микрофоном и системной горячей клавишей.
+ForeverAIRP consists of an addon for World of Warcraft Forever and a Windows companion. The addon owns game events, windows and chat input. The assistant owns model connections, language settings, the microphone and the system-wide recording hotkey.
 
-## Границы компонентов
+## Component boundaries
 
-- Код в `addon/ForeverAIRP` должен выполняться на Lua 5.1 в клиенте Forever. Перед сменой версии TOC сверьте четвёртое значение `GetBuildInfo()` на целевом клиенте. Проверяйте доступность значений событий перед обработкой.
-- В `foreverairp` используйте Python 3.11+ и Tk. Все изменения виджетов выполняйте в потоке Tk. Сетевые запросы и распознавание речи выполняйте в фоне. Обработчик системной клавиши должен быстро передавать событие записи.
-- В игре сохраняйте ручной контроль над публикацией. Кнопка вставки заполняет поле чата. Игрок проверяет черновик, выбирает канал и нажимает Enter.
-- Для передачи во время сессии используйте журнал чата и версионированный текстовый пакет в поле обмена. При изменении формата обновляйте обе реализации в одной правке. Сохраняйте границы UTF-8, идентификаторы реплик, порядок и возможность повторной доставки.
-- Основной обмен использует маркированные запросы и результаты FARP2. Сверяйте запрос, операцию и исходную реплику при импорте. Автоматически заменяйте только тот запрос, который всё ещё находится в буфере, под блокировкой Windows. Ручной режим FARP1 обслуживает ранее созданные пакеты и импорт из файла журнала.
-- Передавайте модели текст как пользовательские данные. Источник языка, целевой язык и пользовательскую инструкцию RP задавайте отдельно. Ограничивайте время ожидания и возвращайте понятные ошибки в GUI.
-- Поддерживайте два независимых способа подключения. Для совместимого HTTP-сервера используйте его URL и ключ. Для ChatGPT plan usage используйте публичный OAuth и список моделей выбранного аккаунта. Учетные данные хранятся отдельно от настроек игры.
-- Голосовые зависимости загружайте при включении функции. В автотестах используйте короткие образцы PCM и подмену устройств или моделей. Аудио обрабатывается локально.
+- Run `addon/ForeverAIRP` on Lua 5.1 in the Forever client. Before changing the TOC interface version, check the fourth return value of `GetBuildInfo()` on the target client. Check that event values are accessible before handling them.
+- Use Python 3.11+ and Tk in `foreverairp`. Update widgets on the Tk thread. Run networking and speech recognition in the background. Dispatch recording events promptly from the system hotkey handler.
+- Keep publication under the player's control. Insertion fills the chat input. The player reviews the draft, chooses a channel and presses Enter.
+- Use the chat log and versioned text packets in the exchange field for in-session transfer. Change both implementations together when the format changes. Preserve UTF-8 boundaries, message IDs, ordering and repeat delivery.
+- Use marked FARP2 requests and results for the main exchange. Match the request, operation and original message on import. Check and replace a still-current request under the same Windows clipboard lock. Manual FARP1 mode accepts older packets and log imports.
+- Send message text to the model as user data. Set the source language, target language and user-supplied RP instruction separately. Bound timeouts and report actionable errors in the GUI.
+- Support two independent connection methods. Use the configured URL and key for a compatible HTTP server. Use public OAuth and the selected account's model list for ChatGPT plan usage. Store credentials separately from game settings.
+- Load voice dependencies when voice is enabled. Process audio locally. Use short PCM samples and substitute devices and models in tests.
+- Localize interface text in the addon and assistant. Preserve packet markers, operation IDs, player text and names across languages. Record transaction delivery after a successful clipboard write.
 
-## Проверка изменений
+## Verification
 
-Для каждой из четырёх функций аддона и десяти функций ассистента поддерживайте минимум пять самостоятельных поведенческих автотестов. Для новой пользовательской функции действует тот же минимум. Включайте обычный сценарий, границы данных, ошибки и повторные действия, когда они применимы. Изменения на стыке компонентов проверяйте сквозным тестом с настоящими Lua-файлами аддона.
+Maintain at least five independent behavioural tests for each of the four core addon features and ten core assistant features. Apply the same minimum to every new user-facing feature. Cover ordinary use, input boundaries, failures and repeat actions where applicable. Test changes across component boundaries end to end using the actual addon Lua files.
 
-| Функция | Набор тестов в `tests` |
+| Feature | Test suites in `tests` |
 | --- | --- |
-| Аддон — сбор и экспорт чата | `test_addon.CaptureTests` |
-| Аддон — приём переводов и черновиков | `test_addon.ImportTests` |
-| Аддон — окно переводов и фильтр | `test_addon.TranslationWindowTests` |
-| Аддон — окно реплики и вставка | `test_addon.DraftWindowTests` |
-| Ассистент — приём чата | `test_intake.IntakeTests` |
-| Ассистент — выбор сервера или модели плана | `test_providers.ProviderTests`, `test_plan.PlanTests` |
-| Ассистент — локальная ASR | `test_voice.RecognitionTests` |
-| Ассистент — скачивание модели ASR | `test_asr_model.ModelDownloadTests`, `test_asr_model.DownloadGuiTests` |
-| Ассистент — запись по горячей клавише | `test_voice.PushToTalkTests` |
-| Ассистент — стилизация RP | `test_service.RoleplayTests` |
-| Ассистент — языки и автоопределение | `test_service.LanguageTests` |
-| Ассистент — графическое управление | `test_gui.GuiTests` |
-| Ассистент — интеграция с Windows | `test_windows.WindowsTests` |
-| Ассистент — системный прокси Windows | `test_proxy.SystemProxyTests` |
-| Аддон — журнал, выбор реплики и действия | `test_exchange.JournalTests` |
-| Аддон — иконка мини-карты, видимость и положение окна | `test_panel.PanelSettingsTests` |
-| Аддон — перо в строках чата и выбор по ссылке | `test_panel.ChatLinkTests` |
-| Аддон — запрос и вставка результата в компактном окне | `test_panel.CompactTranslationTests` |
-| Аддон — вкладки сеансов и сворачивание | `test_sessions.SessionWindowTests`, `test_sessions.CollapseTests` |
-| Аддон — перемещение значка и карандаш чата | `test_sessions.MinimapDragTests`, `test_panel.ChatLinkTests` |
-| Аддон — история сеанса и вставка отредактированного ответа | `test_sessions.ConversationHistoryTests`, `test_sessions.ReplyInsertionTests` |
-| Обмен FARP2 — передача истории активного сеанса | `test_sessions.SessionPacketTests`, `test_integration.ExchangeTests` |
-| Ассистент — звуки приёма запроса и готовности результата | `test_request_gui.NotificationTests` |
-| Аддон — сопоставление результата и выбор черновика | `test_exchange.CorrelationTests` |
-| Обмен FARP2 — маркировка и границы полей | `test_exchange.PacketTests` |
-| Ассистент — монитор буфера, очередь и уведомление | `test_clipboard.ClipboardTests`, `test_clipboard.WindowsClipboardTests`, `test_request_gui.RequestGuiTests` |
-| Ассистент — профили, память бесед и повторная доставка | `test_context.ContextTests` |
-| Ассистент — объяснение терминов | `test_pipelines.ExplanationTests` |
-| Ассистент — варианты ответа | `test_pipelines.ReplyOptionsTests` |
-| Ассистент — перевод с разговорным или ролевым ответом | `test_pipelines.TranslatedReplyTests` |
-| Перевод ответа для чтения и проверка ручной правки | `test_pipelines.ReplyTranslationTests`, `test_sessions.ReplyReviewTests`, `test_integration.ExchangeTests` |
-| Аддон — пустой сеанс, навигация и читаемость окна перевода | `test_sessions.PanelErgonomicsTests` |
-| Аддон — своя реплика в основном окне, перевод и вставка в чат | `test_composition.CompositionTests`, `test_integration.ExchangeTests` |
-| Ассистент — текстовый и голосовой ответ на запрос | `test_pipelines.OutgoingPipelineTests`, `test_request_gui.VoiceRequestTests` |
-| Ассистент — локальное озвучивание переводов | `test_request_gui.SpeechTests` |
-| Сборка Windows EXE — значок, звуки и голосовые библиотеки | `test_build.BuildScriptTests`, `test_build.ExecutableTests` |
+| Addon — chat capture and export | `test_addon.CaptureTests` |
+| Addon — translation and draft import | `test_addon.ImportTests` |
+| Addon — translation window and channel filter | `test_addon.TranslationWindowTests` |
+| Addon — draft window and chat insertion | `test_addon.DraftWindowTests` |
+| Assistant — chat intake | `test_intake.IntakeTests` |
+| Assistant — server and plan model selection | `test_providers.ProviderTests`, `test_plan.PlanTests` |
+| Assistant — local speech recognition | `test_voice.RecognitionTests` |
+| Assistant — speech model download | `test_asr_model.ModelDownloadTests`, `test_asr_model.DownloadGuiTests` |
+| Assistant — push-to-talk recording | `test_voice.PushToTalkTests` |
+| Assistant — roleplay styling | `test_service.RoleplayTests` |
+| Assistant — languages and detection | `test_service.LanguageTests` |
+| Assistant — graphical controls | `test_gui.GuiTests` |
+| Assistant — Windows integration | `test_windows.WindowsTests` |
+| Assistant — Windows system proxy | `test_proxy.SystemProxyTests` |
+| Addon — journal selection and actions | `test_exchange.JournalTests` |
+| Addon — minimap icon, window visibility and position | `test_panel.PanelSettingsTests` |
+| Addon — inline pencil and chat link selection | `test_panel.ChatLinkTests` |
+| Addon — compact translation window and result import | `test_panel.CompactTranslationTests` |
+| Addon — session tabs and collapsing the window | `test_sessions.SessionWindowTests`, `test_sessions.CollapseTests` |
+| Addon — moving the minimap icon and using the chat pencil | `test_sessions.MinimapDragTests`, `test_panel.ChatLinkTests` |
+| Addon — session history and inserting an edited reply | `test_sessions.ConversationHistoryTests`, `test_sessions.ReplyInsertionTests` |
+| FARP2 — active session history | `test_sessions.SessionPacketTests`, `test_integration.ExchangeTests` |
+| Assistant — request received and result ready sounds | `test_request_gui.NotificationTests` |
+| Addon — matching results and selecting a draft | `test_exchange.CorrelationTests` |
+| FARP2 — markers and field boundaries | `test_exchange.PacketTests` |
+| Assistant — clipboard monitoring, queuing and notification | `test_clipboard.ClipboardTests`, `test_clipboard.WindowsClipboardTests`, `test_request_gui.RequestGuiTests` |
+| Assistant — profiles, conversation memory and redelivery | `test_context.ContextTests` |
+| Assistant — term explanations | `test_pipelines.ExplanationTests` |
+| Assistant — suggested replies | `test_pipelines.ReplyOptionsTests` |
+| Assistant — translation with a conversational or in-character reply | `test_pipelines.TranslatedReplyTests` |
+| Reply translation and reviewing manual edits | `test_pipelines.ReplyTranslationTests`, `test_sessions.ReplyReviewTests`, `test_integration.ExchangeTests` |
+| Addon — empty sessions, navigation and window readability | `test_sessions.PanelErgonomicsTests` |
+| Addon — composing, translating and inserting an original message | `test_composition.CompositionTests`, `test_integration.ExchangeTests` |
+| Original messages — plain and explicit RP translations | `test_composition.CompositionTests`, `test_pipelines.CompositionStyleTests`, `test_integration.ExchangeTests` |
+| Addon — mode selection, session deletion and fixed window size | `test_sessions.ModeSelectionTests`, `test_sessions.SessionDeletionTests`, `test_sessions.FixedPanelSizeTests` |
+| Assistant — text and voice responses to a request | `test_pipelines.OutgoingPipelineTests`, `test_request_gui.VoiceRequestTests` |
+| Assistant — local translation read-aloud | `test_request_gui.SpeechTests` |
+| Windows executable — icon, sounds and voice libraries | `test_build.BuildScriptTests`, `test_build.ExecutableTests` |
+| README language navigation | `test_localization.ManualTests` |
+| Addon interface languages | `test_localization.AddonLocaleTests`, `test_integration.ExchangeTests` |
+| Assistant interface languages | `test_localization.DesktopLocaleTests`, `test_build.ExecutableTests` |
+| Assistant transaction list, details and clipboard progress | `test_transactions.TransactionTests`, `test_request_gui.RequestGuiTests`, `test_integration.ExchangeTests` |
 
-Установка тестового окружения из корня проекта и запуск на Windows:
+Set up and run the test suite from the repository root on Windows.
 
 ```powershell
 py -3.11 -m venv .venv
@@ -64,4 +71,4 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Для проверки поведения в клиенте пройдите путь из README от события чата до ручной отправки черновика. Отдельно указывайте, какие проверки выполнены в настоящем клиенте, с микрофоном и с авторизованным провайдером.
+For a client check, follow the README from a chat event through manual submission of a reviewed draft. Report separately which checks used a real game client, a microphone and an authenticated provider.

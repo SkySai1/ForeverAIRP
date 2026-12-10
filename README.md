@@ -1,11 +1,13 @@
 # ForeverAIRP
 
-ForeverAIRP переводит реплики игроков и NPC в WoW Forever. Нажмите на карандаш рядом с сообщением в чате и выберите **Перевести**, **Ответить** или **Ответить RP**. Windows-ассистент обрабатывает скопированный запрос в фоне. После сигнала готовности вставьте результат в то же окно в игре.
+[English](README.md) · [Русский](docs/README.ru.md) · [Deutsch](docs/README.de.md) · [Français](docs/README.fr.md) · [Español](docs/README.es.md)
 
-## Установка
+Translate player and NPC messages in WoW Forever and write replies in your character’s language. Click the pencil beside a chat line, choose **Translate**, **Compose reply** or **Compose RP reply**, then copy the selected request. The Windows assistant processes it in the background. After the ready sound, paste the result back into the same window.
 
-1. Скопируйте папку `addon\ForeverAIRP` в `Interface\AddOns` установленного клиента Forever. Файл `ForeverAIRP.toc` должен лежать непосредственно в `Interface\AddOns\ForeverAIRP`. Включите аддон на экране выбора персонажа. В TOC указано `16001`. Версию интерфейса вашего клиента показывает команда `/dump select(4, GetBuildInfo())`.
-2. Запустите собранный `dist\ForeverAIRP.exe`. Его можно скопировать на другой компьютер с Windows и запустить без установки Python. Для запуска из исходников установите Python 3.11 или новее с Tk и выполните в PowerShell из корня проекта следующие команды.
+## Installation
+
+1. Copy the entire `addon\ForeverAIRP` directory into the Forever client’s `Interface\AddOns` folder. Check that `Interface\AddOns\ForeverAIRP\ForeverAIRP.toc` exists and enable the addon on the character selection screen. The TOC declares interface `16001`. Use `/dump select(4, GetBuildInfo())` to check your client.
+2. Run `dist\ForeverAIRP.exe`. The built executable can be copied to another Windows computer. To run from source, install Python 3.11 or later with Tk and run the following in PowerShell from the project root.
 
 ```powershell
 py -3.11 -m venv .venv
@@ -13,121 +15,94 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m foreverairp
 ```
 
-Для последующих запусков также подходит `.\.venv\Scripts\foreverairp.exe`.
+Subsequent launches can use `.\.venv\Scripts\foreverairp.exe`. When updating, replace the whole addon folder and restart the game client and the assistant together.
 
-При обновлении скопируйте всю папку аддона и перезапустите клиент и ассистент, чтобы обе части распознавали новые действия.
+### Build the executable
 
-### Сборка EXE со своей иконкой
+Run `.\build-exe.ps1` from the repository root with 64-bit Python 3.11+ and Tk installed. The script creates `build\venv`, downloads dependencies and writes `dist\ForeverAIRP.exe` with its icon, interface translations, notification sounds and voice libraries. Download the speech model later on the **Languages and input** tab or choose a local model. To supply an icon, run `.\build-exe.ps1 -IconPath '.\my-icon.png'` with a square PNG of at least 256 × 256 pixels or an ICO. The default icon is a gold quill on a teal chat bubble.
 
-На компьютере для сборки установите 64-разрядный Python 3.11 или новее с Tk. Выполните в PowerShell из корня проекта следующую команду.
+## Connection and languages
 
-```powershell
-.\build-exe.ps1
-```
+The addon follows the WoW client's text language. The assistant follows the Windows display language by default. To override it, open **Languages and input → Interface language (after restart)**, choose a language, save settings and restart the assistant. Both interfaces support English, Russian, German, French and Spanish, with English as the fallback.
 
-Скрипт подготовит окружение в `build\venv`, установит зависимости и создаст `dist\ForeverAIRP.exe`. Для загрузки зависимостей нужен интернет. В EXE входят звуки уведомлений и голосовой ввод. Модель речи можно скачать из вкладки **Языки и ввод** или выбрать уже установленную.
+- **Compatible HTTP server.** Enter the base URL, such as `http://127.0.0.1:1234/v1`, and the server key if required. List the models or enter an ID. The assistant uses `GET /models` and `POST /chat/completions`. A local multilingual model that can return JSON lets translation, memory, recognition and read-aloud run on your PC. A remote provider receives the selected text and its context.
+- **ChatGPT plan.** Sign in using the system browser and allow plan usage. Select a model from the account catalogue. **Add account** registers another account. Switching accounts refreshes the model list. The assistant uses public OAuth and the Responses API. [Sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [Account models and inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
+- **Proxy.** Model requests, browser sign-in exchanges and Whisper downloads follow **Windows Settings → Network & Internet → Proxy**, including manual exceptions, PAC, WPAD and download redirects. Loopback hosts connect directly. For a terminal override, set `$env:FOREVERAIRP_PROXY_MODE = 'environment'` before starting the assistant. It then uses `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, falling back to Windows routing for protocols with no override. [Windows proxy selection](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpopen)
 
-По умолчанию в Проводнике и в окне приложения отображается золотое перо на бирюзовом облаке чата. Свою картинку в формате PNG или ICO можно передать командой `.\build-exe.ps1 -IconPath '.\Моя иконка.png'`. Из квадратного PNG размером 256 × 256 пикселей скрипт создаёт иконки для мелкого и крупного представления в Проводнике.
+Set the source language (`auto` enables detection), the language for incoming translations and explanations, and the language for outgoing messages. These are independent of the interface. Automatic RP styling applies to voice, drafts in the assistant and journal actions. The main addon window lets you choose plain or RP style per message. Enable Windows read-aloud if desired and click **Save settings**. Settings live in `%LOCALAPPDATA%\ForeverAIRP\settings.json`. Server keys are bound to their base URL. Windows DPAPI protects keys and ChatGPT registrations in separate files.
 
-## Подключение и языки
+## Translate a chat line and reply
 
-Для автономной работы запустите на своём компьютере совместимый HTTP-сервер с уже установленной многоязычной моделью, которая может отвечать в JSON. Во вкладке **Подключение** выберите его локальный адрес и модель. С такой конфигурацией перевод, память персонажа, распознавание речи и озвучивание работают на компьютере игрока. При выборе удалённого сервера или плана ChatGPT выбранная реплика и её контекст передаются этому провайдеру.
+1. Start the configured assistant. In game, left-click the minimap icon to open the translation window or right-click for settings. Drag the icon along the minimap rim to save its position for your character.
+2. Click the **pencil** at the end of a chat line. The active session shows the author, channel and source message.
+3. Choose an action from the table. The addon selects the metadata in **Request**. Choosing another action rewrites it. Press **Ctrl+C**. A short sound confirms receipt.
+4. After the rising ready sound, press **Ctrl+V** in **Request** or **Message translation**. Read the translation and, when requested, the reply and its translation. [Clipboard interaction in WoW](https://us.forums.blizzard.com/en/wow/t/copying-text-from-message-frame/69118)
+5. Review the reply. Editing clears its previous translation. To check a new wording, choose **Translate reply** and repeat the copy/paste exchange. **Insert into chat** fills the chat input. Check the channel and press **Enter** yourself. Long replies are inserted in chunks of up to 255 bytes. Click again after sending each part. Use **Ctrl+A**, **Ctrl+C** to copy any of the five fields.
 
-- **Совместимый HTTP-сервер.** Укажите базовый URL, например `http://127.0.0.1:1234/v1`, и ключ, если сервер его требует. Нажмите **Получить модели сервера** или введите идентификатор модели вручную. Ассистент использует `GET /models` и `POST /chat/completions` относительно базового URL.
-- **План ChatGPT.** Нажмите **Войти с ChatGPT** и завершите вход в системном браузере с разрешением на использование плана. Выберите модель из каталога аккаунта. Кнопка **Добавить аккаунт** открывает новую регистрацию. Список **Аккаунт ChatGPT** переключает сохранённые регистрации и обновляет каталог. Для запросов используются публичный OAuth и Responses API. [Вход с ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [Модели аккаунта и запросы](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
-
-Для подключения к моделям, входа в ChatGPT и скачивания Whisper ассистент использует прокси из **Параметры Windows → Сеть и Интернет → Прокси-сервер**. Windows учитывает ручную настройку и её исключения, сценарий настройки (PAC) и автоматическое обнаружение (WPAD). Настройки применяются и при переходе на сервер загрузки файлов. [Системный выбор прокси в WinHTTP](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpopen)
-
-По умолчанию маршрут и исключения определяет Windows, в том числе при запуске ассистента из терминала. Подключения к `localhost`, `127.0.0.1` и `::1` всегда идут напрямую. Чтобы явно задать прокси из терминала, перед запуском выполните в PowerShell `$env:FOREVERAIRP_PROXY_MODE = 'environment'`. Тогда для соответствующего протокола применяются `HTTP_PROXY` и `HTTPS_PROXY`, а для исключений — `NO_PROXY`. Если для протокола переменная отсутствует, маршрут по-прежнему выбирает Windows.
-
-Во вкладке **Языки и ввод** укажите исходный язык (`auto` для автоопределения), язык входящих переводов и объяснений, а также язык своих ответов. Для автоматической стилизации собственных текстовых и голосовых реплик включите RP-стилизацию и укажите инструкцию. По желанию включите **Озвучивать входящие переводы голосом Windows**. Ассистент использует установленный в Windows голос SAPI. Нажмите **Сохранить настройки**.
-
-Настройки хранятся в `%LOCALAPPDATA%\ForeverAIRP\settings.json`. Ключ привязан к базовому URL сервера. Ключи и сеансы ChatGPT сохраняются отдельно, в файлах под защитой Windows DPAPI.
-
-## От события чата до ручной отправки
-
-1. Запустите настроенный Windows-ассистент. В игре щёлкните значок на мини-карте левой кнопкой, чтобы открыть окно перевода, или правой, чтобы открыть настройки. Удерживайте левую кнопку и тяните значок вдоль рамки. Его положение сохраняется для персонажа.
-2. Нажмите **карандаш в конце нужного сообщения**. В активной вкладке появятся исходная реплика, канал и имя автора. Можно открывать окно сразу из чата.
-3. Нажмите **Перевести**, **Ответить** или **Ответить RP**. В строке **Запрос** выделится текст с метаданными. Нажатие другой кнопки обновит его. Нажмите **Ctrl+C**. Короткий одиночный звук означает, что ассистент принял запрос.
-4. Когда прозвучит восходящий сигнал готовности, нажмите **Ctrl+V** в выделенной строке **Запрос** или в поле **Перевод реплики**. Рядом с исходной репликой появится её перевод. Для действий ответа ниже появятся **Ответ** на языке персонажа и **Перевод ответа** на языке входящих переводов. [Работа с системным буфером в WoW](https://us.forums.blizzard.com/en/wow/t/copying-text-from-message-frame/69118)
-5. Проверьте ответ. При ручной правке его прежний перевод исчезнет. Чтобы перевести новую формулировку, нажмите **Перевести ответ**, скопируйте выделенный запрос и после сигнала вставьте результат. **Отправить в чат** вставляет текст из поля **Ответ**. Проверьте канал и нажмите **Enter**. Длинный ответ вставляется по частям до 255 байт. После отправки каждой части снова нажимайте кнопку. Любое из пяти полей можно скопировать через **Ctrl+A**, **Ctrl+C**.
-
-| Действие | Что появится в окне |
+| Action | Result |
 | --- | --- |
-| Перевести | Перевод выбранной реплики на язык входящих переводов |
-| Ответить | Перевод реплики, разговорный ответ и перевод этого ответа |
-| Ответить RP | Перевод реплики, ответ от лица персонажа и его перевод. Кнопка применяет стиль из профиля или общую инструкцию RP, даже если автоматическая стилизация своих реплик выключена |
-| Перевести ответ | Перевод текущего текста поля **Ответ**. Кнопка появляется при ручной правке или при получении старого результата без перевода ответа |
+| Translate | The selected message in your incoming translation language |
+| Compose reply | Translation, conversational reply and a translation of the reply |
+| Compose RP reply | Translation, in-character reply and its translation. The character profile or general RP instruction supplies the style |
+| Translate reply | A new translation of the current reply after an edit, or for an older result without a reply translation |
 
-Команда `/fairp` открывает окно перевода, `/fairp settings` — настройки. Команда `/fairp import` ставит курсор в поле приёма результата. Если реплика ещё не выбрана, для вставки откроется окно обмена. Команда `/fairp export` подготавливает перевод выбранной реплики. При первом вызове без выбора она берёт последнюю строку.
+`/fairp` opens the window. `/fairp settings` opens settings. `/fairp import` focuses a result input, opening the exchange window when no message is selected. `/fairp export` prepares a translation of the selected line or the latest line on first use.
 
-### Своя реплика
+### Write your own message
 
-1. Откройте окно перевода через мини-карту или `/fairp` и нажмите **Своя реплика**. Ввести сообщение можно и в пустом сеансе.
-2. Напишите фразу в поле **Ваш текст**, нажмите **Перевести** и скопируйте выделенный запрос через **Ctrl+C**. Ассистент переводит на язык из настройки **Язык RP-реплики** во вкладке **Языки и ввод**. При включённой RP-стилизации применяется выбранный стиль.
-3. После сигнала готовности нажмите **Ctrl+V** в поле **Запрос**. В поле **Перевод для чата** можно проверить и отредактировать результат. Нажмите **Отправить в чат**, выберите канал и нажмите **Enter**.
+Choose **My message** in any session, write in **Your text** and choose **Translate** or **Translate RP**. Both use the outgoing message language. The RP button explicitly applies the character’s style or general RP instruction. Copy the request, wait for the sound, paste the result into **Request**, then edit **Translation for chat** if needed. **Insert into chat** prepares the message for manual sending. Finish any text already in the chat input first. Use **Write another** to start a new message or **Chat message** to return to the selected speaker. Each tab remembers its mode and draft.
 
-Если строка чата занята, завершите текущую реплику и нажмите **Отправить в чат** ещё раз. После вставки кнопка **Написать ещё** начинает следующее сообщение. **К чату** возвращает выбранную реплику собеседника. Свой черновик и ответ собеседнику хранятся отдельно в каждой вкладке до перезагрузки интерфейса. При вставке в чат история сеанса сохраняет перевод с вашими правками. Галочка **Передавать историю** включает предыдущие реплики активного сеанса в следующий запрос.
+### Sessions and history
 
-### Сеансы и история общения
+Opening the window starts **Session 1**. The pencil selects a line in the active session and switches it to **Chat message** mode. The expanded window has a fixed size in every mode. Scroll long text inside its field. The title-bar **−** collapses the window and **+** expands it.
 
-При открытии окна создаётся вкладка **Сеанс 1**. Пустая вкладка показывает подсказку. Нажатие карандаша добавляет реплику в активный сеанс и разворачивает поля. Активная вкладка подчёркнута золотой линией. Кнопка **+** рядом с вкладками начинает отдельный разговор. Кнопка **–** в заголовке сворачивает окно, сохраняя поля и черновик. После закрытия крестиком следующее открытие начинает новый сеанс. Предыдущие вкладки доступны до перезагрузки игрового интерфейса.
+A gold underline marks the active tab. The **+** beside the tabs starts another conversation. **Delete session** asks you to confirm its number and removes its history and draft. A neighbour becomes active, or a fresh session opens if you deleted the last one. Closing the window and reopening it starts a new session. Older tabs remain available until deletion or a UI reload.
 
-Кнопка **История** показывает собеседников, выбранные реплики и ответы активной вкладки. Сначала учитывается предложение ИИ. После успешного нажатия **Отправить в чат** в историю попадает текст из поля **Ответ** на момент вставки. Можно продолжать редактирование и обновить запись следующей вставкой.
+**History** shows speakers, their original messages and replies. It initially records the AI's proposal. Successfully inserting a reply into chat updates the history with the text at insertion time. **Include history** adds earlier complete turns from that tab to the request. Changing it updates the prepared packet. When the 49,152-character limit is reached, the latest whole turns are included and the window shows how many fit. The full history is still visible in game. Right-click the minimap icon to set the default for new sessions. It starts off.
 
-Галочка **Передавать историю** добавляет в техническое поле предшествующие реплики и ответы этой вкладки. Смена галочки сразу обновляет подготовленный запрос. Если разговор превышает предел пакета в 49 152 символа, отправляются последние целые записи, а внизу окна указано их количество. Полная история вкладки остаётся доступной в игре. Начальное значение галочки задаётся правым щелчком по значку мини-карты в настройке **Передавать историю в новых сеансах**. При первой установке она выключена.
+### Clipboard transactions
 
-### Дополнительные действия
+In the assistant, **Ready for game** lists each transaction with its time, status, operation, author and text. The four labelled, coloured icons show its path.
 
-Команда `/fairp journal` открывает журнал с действиями **Объяснить**, **Варианты ответа** (три варианта), **Своя реплика** и **Голос**. Для текстового ответа введите, например, `*Набиваю трубку табаком.*` и нажмите **Своя реплика**. Для самостоятельной реплики выберите **Без контекста реплики**. В журнале обмен по-прежнему доступен через **Вставить результат** и **Принять**.
+| Stage | What happened |
+| --- | --- |
+| Waiting | The assistant is watching for a marked request |
+| Loading | It picked up the clipboard packet and is reading its metadata |
+| Translating | The model is processing this request |
+| Delivered | The result was written to the clipboard and is ready to paste in game |
 
-История переводов с фильтром по каналам доступна через `/fairp history`. Длинный ответ можно открыть через `/fairp draft`, выбрать часть стрелками, отредактировать и нажать **Вставить в чат**. Части учитывают лимит в 255 байт после экранирования `|`. Игрок выбирает канал и нажимает **Enter**.
+The list also identifies queued requests, voice input, a busy or changed clipboard, and failures. Double-click a row or select it and press **Enter** for timestamped events, the message, its result and the exact request and result packets. Copy either available packet from the detail window. Copying a request lets you retry it. A cached result can be delivered again without a new translation.
 
-### Буфер обмена и повторная доставка
+The assistant reads the body of packets marked `FARP2;Q,`. Before writing `FARP2;R,`, it checks both the sequence number and the original packet under the same Windows clipboard lock. If you have copied something else, **Clipboard changed** leaves the result available for manual copying. Double-click its row and choose **Copy result packet**. Paste into the addon with **Ctrl+V**. [Clipboard locking](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-openclipboard) · [Sequence numbers](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber)
 
-При открытом приложении ассистент отслеживает метку запроса `FARP2;Q,`. Только для неё он читает тело пакета, проверяет размеры полей и кодировку и ставит задачу в очередь. Перед записью результата `FARP2;R,` он под одной блокировкой сверяет номер изменения буфера и текст исходного запроса. Если вы успели скопировать что-то другое, в таблице **Готово для игры** можно выделить результат и нажать **Скопировать выбранное для игры**. [Блокировка буфера Windows](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-openclipboard) · [Номер изменения буфера](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber)
+Recopy the same request to retrieve a saved result, even after restarting the assistant. The addon matches the request ID, operation and original message and routes late results to their original tab. Repeated delivery preserves one result. Pencils refer to the latest 120 chat lines. Matching covers the latest 512 requests until the game UI reloads.
 
-Для повторной доставки снова скопируйте тот же пакет из технического поля. Ассистент выдаёт сохранённый результат даже после перезапуска. После ошибки таким же способом можно повторить обработку. При вставке аддон сверяет идентификаторы запроса и реплики, а также действие. Повторная доставка сохраняет единственный экземпляр результата. Запоздалый результат относится к исходному запросу и вкладке. Карандаш открывает свою строку, пока она входит в последние 120 реплик чата. Сопоставление результатов действует для последних 512 запросов до перезагрузки интерфейса.
+### Journal and character memory
 
-### Память персонажа
+`/fairp journal` offers **Explain**, three **Reply options**, **My message** and **Voice**. Write a draft such as `*Packs a pipe with tobacco.*` and choose **My message**. Choose **Without context** for a standalone message. Paste the result with **Paste result** and **Accept**. `/fairp history` opens translations with a channel filter. `/fairp draft` opens editable reply chunks. Each respects the 255-byte limit after escaping `|`.
 
-На вкладке **Память персонажа** профиль в Forever записан под полным именем персонажа. Если игра сообщает регион, он указан в скобках, например `Руна Ветролист (EU)`. На клиентах с именами, привязанными к миру, сохраняется прежний формат `Руна-Forever`. После первого успешного запроса выберите персонажа из списка. Можно и заранее ввести имя профиля в том же виде. Заполните историю, манеру речи, сведения о мире и глоссарий, затем нажмите **Сохранить профиль**. При включённой стилизации персональная манера речи имеет приоритет над общей инструкцией RP.
+On **Character memory**, select a character after their first successful request, or enter their exact full name in advance. Forever uses the full name and region when available, for example `Runa Windleaf (EU)`. Realm-based clients use `Runa-Forever`. Save a background, speaking style, lore and glossary. The personal style takes precedence over the general RP instruction. Profiles, selected messages and results are stored in `%LOCALAPPDATA%\ForeverAIRP\context.sqlite3`. The active session checkbox controls history sent by the main window. Legacy requests and journal actions may include up to eight earlier messages from the same speaker and channel.
 
-Ассистент хранит профили, выбранные исходные реплики и результаты в `%LOCALAPPDATA%\ForeverAIRP\context.sqlite3`. В окне перевода состав истории для модели определяет галочка активного сеанса. Для запросов старого формата и дополнительных действий журнала ассистент подбирает до восьми ранее обработанных реплик того же собеседника и канала.
+### Game log and manual packets
 
-### Приём из журнала игры
+Enable `/chatlog` in game. On **Languages and input**, select the client’s `Logs\WoWChatLog.txt` and start reading new lines. Reading starts at the end of an existing file. Bracketed channels and common speech/whisper forms in the five supported languages are recognized. Select lines with Ctrl or Shift and choose **Translate**. Copy your selected results and use `/fairp legacyimport` in game.
 
-Для чтения новых сообщений включите журнал командой `/chatlog` в игре. В **Языки и ввод** выберите `Logs\WoWChatLog.txt` своего клиента и нажмите **Читать новые строки**. После появления статуса ожидания ассистент будет добавлять завершённые строки по мере записи файла игрой. Выберите нужные строки в таблице и нажмите **Перевести**. Для множественного выделения используйте Ctrl или Shift.
+For manual `FARP1` exchange, `/fairp legacy` selects up to eight pending messages. Import the packet in the assistant, translate, copy the results and use `/fairp legacyimport`. Log lines and addon messages have different IDs. Choose one intake method per message.
 
-Чтение начинается с конца существующего файла. Распознаются записи с каналом в квадратных скобках и распространённые английские и русские формы речи и шёпота. Для этого ручного режима скопируйте готовые строки кнопкой **Скопировать выбранное для игры** и примите их через `/fairp legacyimport`.
+### Local voice input
 
-Для совместимости с пакетным обменом `FARP1` команда `/fairp legacy` выделяет до восьми ожидающих строк. В приложении нажмите **Принять пакет FARP1**, затем **Перевести**. Файл журнала и пакеты аддона используют разные идентификаторы, поэтому для одной реплики выбирайте один способ приёма.
+Download **Whisper small (486 MB)** on **Languages and input** or browse to a local CTranslate2 model. Downloads show progress, verify files and save the model under `%LOCALAPPDATA%\ForeverAIRP\models`. You can keep using chat, cancel a download, or resume using previously verified files. A source installation needs `.\.venv\Scripts\python.exe -m pip install -e ".[voice]"`. [Speech model](https://huggingface.co/Systran/faster-whisper-small/tree/536b0662742c02347bc0e980a01041f333bce120)
 
-### Локальный голосовой ввод
+Select **Voice** in `/fairp journal` and copy the request. When the microphone is ready, hold **F8** while speaking and release it to recognize up to 60 seconds from the default Windows microphone. Audio is processed locally. The text provider receives the transcript and context. Paste the result after the sound. Turning the microphone off cancels a waiting voice request and releases the queue. Outside a voice request, recognition fills the assistant's draft editor. Translate it or keep the original and copy it for `/fairp legacyimport`. The hotkey works while the game is focused. Restart the microphone after changing the key or model.
 
-Во вкладке **Языки и ввод** нажмите **Скачать Whisper small (486 МБ)**. Ассистент покажет процент загрузки, проверит файлы и сохранит путь к готовой многоязычной модели в настройках микрофона. Файлы хранятся в `%LOCALAPPDATA%\ForeverAIRP\models`. [Модель на Hugging Face](https://huggingface.co/Systran/faster-whisper-small/tree/536b0662742c02347bc0e980a01041f333bce120)
-
-Во время загрузки можно пользоваться чатом. Кнопка **Отменить** останавливает скачивание. При повторной попытке ассистент использует уже проверенные файлы и заново скачивает незавершённый файл. Свою локальную модель в формате CTranslate2 можно выбрать через **Обзор…**.
-
-При запуске из исходников установите голосовые зависимости из корня проекта.
-
-```powershell
-.\.venv\Scripts\python.exe -m pip install -e ".[voice]"
-```
-
-В игре откройте `/fairp journal`, выберите **Голос** и скопируйте запрос. Ассистент включит микрофон. Дождитесь сообщения о готовности клавиши, удерживайте **F8** во время речи и отпустите для распознавания. Используется микрофон Windows по умолчанию. Запись до 60 секунд обрабатывается локально, выбранная текстовая модель получает расшифровку и контекст. После сигнала вставьте результат в аддон. Чтобы отменить ожидающую запись и перейти к следующему запросу в очереди, нажмите **Отключить микрофон**.
-
-Микрофон можно заранее включить в приложении. Запись вне запроса **Голос** попадает в редактируемое поле **Своя реплика**. Нажмите **Перевести для игры** или **Оставить оригинал** и вручную скопируйте результат для `/fairp legacyimport`. Горячая клавиша действует и при активном окне игры. Чтобы сменить её или модель речи, отключите микрофон, измените выбор и включите его снова.
-
-## Проверка разработки
+## Development checks
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\build\venv\Scripts\python.exe -m unittest discover -s tests -p test_build.py -v
 ```
 
-Чтобы проверить готовый EXE, запустите `.\build\venv\Scripts\python.exe -m unittest discover -s tests -p test_build.py -v`. Проверки читают встроенные ресурсы и библиотеки непосредственно из файла сборки.
+Tests run the shipped Lua in Lua 5.1 with a simulated game API, Tk, a test clipboard and a local HTTP server. Voice tests use short PCM samples and device/model stand-ins. Build tests inspect the resources and libraries inside the EXE.
 
-Тесты выполняют Lua-файлы аддона в Lua 5.1 с подменой игрового API. Сквозные проверки выбирают реплику через ссылку в чате, копируют запрос в тестовый буфер, проходят через монитор, Tk и локальный тестовый HTTP-сервер. Результат вставляется в игровое окно и копируется в поле чата. Голосовые тесты используют короткие PCM-записи и подмены устройства и модели.
-
-Для проверки на клиенте Forever пройдите шаги 1–5 для игрока и NPC. Смените **Ответить** на **Ответить RP** перед копированием. Сверьте предложенный ответ с переводом справа. Отредактируйте ответ, нажмите **Перевести ответ** и проверьте перевод правки. Вставьте ответ в чат и сверьте текст в **Истории**. Включите передачу истории для следующей реплики. Откройте второй сеанс и проверьте его историю. Сверните и разверните окно, переместите значок мини-карты и проверьте его положение после `/reload`. Во время отдельного перевода скопируйте в буфер другой текст и проверьте его сохранность. Для проверки микрофона удерживайте и отпустите клавишу записи. Для проверки провайдера получите каталог своего аккаунта или сервера и переведите одну выбранную реплику.
+For a live check, translate a player line and an NPC line, switch reply style before copying, edit and retranslate a reply, and verify insertion and session history. Open a second session, collapse and restore the window, move the minimap icon and check its position after `/reload`. During another request, copy unrelated text and recover the result from its transaction. Verify recording with the microphone hotkey. List the models for your server or signed-in account and translate a selected line.

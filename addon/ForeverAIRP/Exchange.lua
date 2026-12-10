@@ -1,8 +1,9 @@
 local _, A = ...
+local L = A.L
 local codec = A.codec
 local requests, order = {}, {}
-A.operations = {translate = "Перевод", translate_reply = "Перевод ответа", explain = "Объяснение", suggest = "Варианты ответа",
-                reply = "Ответ", reply_rp = "Ответ RP", draft = "Своя реплика", voice = "Голосовая реплика"}
+A.operations = {translate = L("Translation"), translate_reply = L("Reply translation"), explain = L("Explanation"), suggest = L("Reply options"),
+                reply = L("Reply"), reply_rp = L("RP reply"), draft = L("My message"), draft_rp = L("My RP message"), voice = L("Voice message")}
 local replies = {reply = true, reply_rp = true}
 
 local function hasName(value)
@@ -37,15 +38,16 @@ function A.characterName()
 end
 
 function A.prepareRequest(op, row, body, reuseCompleted, session)
-    if not A.operations[op] then return nil, "Неизвестная операция." end
-    if not row and op ~= "draft" and op ~= "voice" then return nil, "Сначала выберите реплику." end
+    if not A.operations[op] then return nil, L("Unknown operation.") end
+    local draft = op == "draft" or op == "draft_rp"
+    if not row and not draft and op ~= "voice" then return nil, L("Choose a message first.") end
     local who = A.characterName()
-    if not who then return nil, "Имя персонажа недоступно. После загрузки мира нажмите кнопку ещё раз." end
+    if not who then return nil, L("Character name unavailable. Try again after the world loads.") end
     body = body or ""
-    local needsBody = op == "draft" or op == "translate_reply"
+    local needsBody = draft or op == "translate_reply"
     if not codec.readable(body) or not codec.validUTF8(body) or #body > 2048 or body:find("[%z\1-\31\127]")
         or (needsBody and not codec.hasText(body)) or (not needsBody and body ~= "") then
-        return nil, "Введите свою реплику одной строкой до 2048 байт."
+        return nil, L("Enter your message on one line, up to 2048 bytes.")
     end
     local source = row and row.id or ""
     local fields = table.concat({op, source, codec.hex(who), codec.hex(row and row.channel or ""),
@@ -57,7 +59,7 @@ function A.prepareRequest(op, row, body, reuseCompleted, session)
     end
     local tail = "," .. fields .. suffix
     -- Standalone drafts have no source ID. Identical text can start a different message in the same tab.
-    local composition = not row and session and op == "draft" and session.composition or nil
+    local composition = not row and session and draft and session.composition or nil
     for i = #order, 1, -1 do
         local r = requests[order[i]]
         if (reuseCompleted or not r.result) and r.op == op and r.source == source
@@ -77,10 +79,22 @@ function A.prepareRequest(op, row, body, reuseCompleted, session)
     end
     requests[id] = {op = op, source = source, row = row, body = body, character = who, packet = packet,
                     panelEntry = composition, historyCount = historyCount, historyTotal = historyTotal,
-                    shareHistory = session and session.share}
+                    sessionID = session and session.id, shareHistory = session and session.share}
     order[#order + 1] = id
     A.lastRequest = packet
     return requests[id]
+end
+
+function A.discardSessionRequests(sessionID)
+    for i = #order, 1, -1 do
+        local id = order[i]
+        local req = requests[id]
+        if req.sessionID == sessionID then
+            if A.lastRequest == req.packet then A.lastRequest = nil end
+            requests[id] = nil
+            table.remove(order, i)
+        end
+    end
 end
 
 function A.request(op, row, body)
@@ -101,11 +115,11 @@ function A.import(packet)
     local id, op, source = fields[1], fields[2], fields[3]
     local r = requests[id]
     if not r or r.op ~= op or r.source ~= source then
-        return nil, nil, "Нет соответствующего запроса в этом сеансе."
+        return nil, nil, L("No matching request in this session.")
     end
     if r.result then
         if r.result == packet then return 0, nil, nil, r end
-        return nil, nil, "Для этого запроса уже принят другой результат."
+        return nil, nil, L("A different result was already accepted for this request.")
     end
     local count = #fields - 4
     if replies[op] then
@@ -132,7 +146,7 @@ function A.import(packet)
     if replies[op] then first, last = 2, 2 end
     local parts = 0
     for i = first, last do
-        local label = (op == "suggest" and ("Вариант " .. i .. " из " .. count) or A.operations[op])
+        local label = (op == "suggest" and string.format(L("Option %d of %d"), i, count) or A.operations[op])
         if r.row then label = label .. " · " .. r.row.author end
         parts = parts + A.addDraft(texts[i], label)
     end

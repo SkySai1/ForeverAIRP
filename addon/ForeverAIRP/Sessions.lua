@@ -2,11 +2,11 @@ local _, A = ...
 local hex = A.codec.hex
 
 function A.newComposition(body)
-    return {own = true, body = body or ""}
+    return {own = true, body = body or "", edits = {}}
 end
 
 function A.newConversation(share)
-    return {id = A.nextID(), share = share, entries = {}, byID = {}, composition = A.newComposition()}
+    return {id = A.nextID(), share = share, entries = {}, byID = {}, composing = false, composition = A.newComposition()}
 end
 
 local function addEntry(session, row)
@@ -35,9 +35,7 @@ end
 function A.sessionSuffix(session, row, budget)
     local current = row and session.byID[row.id] or session.composition.turn
     local total = current and current.index - 1 or #session.entries
-    -- Standalone drafts return one text, which assistants with S1 session support already understand.
-    local marker = row and ",S2," or ",S1,"
-    local prefix = marker .. session.id .. (session.share and ",1" or ",0")
+    local prefix = ",S2," .. session.id .. (session.share and ",1" or ",0")
     if not session.share then return prefix, 0, total end
     local turns, size = {}, #prefix
     for i = total, 1, -1 do

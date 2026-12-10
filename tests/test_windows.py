@@ -87,7 +87,7 @@ class WindowsTests(unittest.TestCase):
             self.assertNotIn(key, first.read_bytes())
             self.assertEqual(read_secret(second), b"")
             first.write_bytes(b"damaged")
-            with self.assertRaisesRegex(ValueError, "расшифровать"):
+            with self.assertRaisesRegex(ValueError, "decrypt"):
                 read_secret(first)
 
     def test_settings_restore_new_defaults_and_ignore_unrelated_fields(self):

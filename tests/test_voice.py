@@ -45,7 +45,7 @@ class RecognitionTests(unittest.TestCase):
 
     def test_no_speech_segments_give_an_actionable_error(self):
         self.model.transcribe.return_value = (iter([SimpleNamespace(text="  ")]), SimpleNamespace(language="en"))
-        with self.assertRaisesRegex(ValueError, "не распознана"):
+        with self.assertRaisesRegex(ValueError, "No speech"):
             self.recognizer.recognize(PCM, "auto")
 
     def test_generator_is_consumed_while_wave_is_open(self):
@@ -62,7 +62,7 @@ class RecognitionTests(unittest.TestCase):
     def test_load_requires_local_assets_and_disables_model_downloads(self):
         module = SimpleNamespace(WhisperModel=Mock(return_value=self.model))
         with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, faster_whisper=module):
-            with self.assertRaisesRegex(ValueError, "локальную"):
+            with self.assertRaisesRegex(ValueError, "local folder"):
                 LocalRecognizer.load(temp)
             module.WhisperModel.assert_not_called()
             for name in ("model.bin", "tokenizer.json"):
@@ -115,11 +115,11 @@ class PushToTalkTests(unittest.TestCase):
 
     def test_empty_recording_and_overrun_are_reported_on_release(self):
         self.ptt.press()
-        with self.assertRaisesRegex(ValueError, "пуста"):
+        with self.assertRaisesRegex(ValueError, "empty"):
             self.ptt.release()
         self.ptt.press()
         self.audio(status="input overflow")
-        with self.assertRaisesRegex(ValueError, "пропустил"):
+        with self.assertRaisesRegex(ValueError, "missed"):
             self.ptt.release()
 
     def test_duration_limit_rejects_partial_recording(self):
@@ -127,7 +127,7 @@ class PushToTalkTests(unittest.TestCase):
         self.audio(bytes(MAX_PCM))
         self.audio(b"\x01\x00")
         self.assertEqual(len(self.ptt.pcm), MAX_PCM)
-        with self.assertRaisesRegex(ValueError, "секунд"):
+        with self.assertRaisesRegex(ValueError, "seconds"):
             self.ptt.release()
 
     def test_can_capture_a_second_utterance_while_recognizer_is_busy(self):

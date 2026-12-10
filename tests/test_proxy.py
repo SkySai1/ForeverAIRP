@@ -75,7 +75,7 @@ class SystemProxyTests(unittest.TestCase):
         target = "models.example.invalid:443"
         self.process_proxies.return_value = {"https": f"http://127.0.0.1:{inherited.server_port}"}
         self.proxy.routes[target] = (407, {}, b"")
-        with self.assertRaisesRegex(ValueError, "Прокси.*407"):
+        with self.assertRaisesRegex(ValueError, "proxy.*407"):
             CompatibleServer("https://models.example.invalid").models()
         self.assertEqual(self.proxy.requests[0][:2], ("CONNECT", target))
         self.assertFalse(inherited.requests)
@@ -185,7 +185,7 @@ class SystemProxyTests(unittest.TestCase):
         url = "http://models.example.invalid/models"
         self.proxy.routes[url] = (407, {}, b"private response")
         client = CompatibleServer("http://models.example.invalid", "private-key")
-        with self.assertRaisesRegex(ValueError, "Прокси.*407") as error:
+        with self.assertRaisesRegex(ValueError, "proxy.*407") as error:
             client.models()
         self.assertNotIn("private", str(error.exception))
         self.proxy.routes[url] = (200, {}, b'{"data":[]}')
@@ -193,7 +193,7 @@ class SystemProxyTests(unittest.TestCase):
 
     def test_https_uses_connect_and_keeps_origin_token_out_of_the_tunnel_request(self):
         self.proxy.routes["models.example.invalid:443"] = (407, {}, b"")
-        with self.assertRaisesRegex(ValueError, "Прокси.*407"):
+        with self.assertRaisesRegex(ValueError, "proxy.*407"):
             CompatibleServer("https://models.example.invalid", "private-key").models()
         self.assertTrue(self.proxy.requests)
         for method, target, headers, body in self.proxy.requests:
@@ -220,7 +220,7 @@ class SystemProxyTests(unittest.TestCase):
         proxy = f"http://127.0.0.1:{self.proxy.server_port}"
         self.process_proxies.return_value = {"https": proxy}
         with patch.dict(os.environ, {"FOREVERAIRP_PROXY_MODE": "environment", "https_proxy": proxy, "no_proxy": ""}):
-            with self.assertRaisesRegex(ValueError, "Прокси.*407"):
+            with self.assertRaisesRegex(ValueError, "proxy.*407"):
                 CompatibleServer("https://models.example.invalid").models()
         self.assertEqual(self.proxy.requests[0][:2], ("CONNECT", target))
         self.sessions.assert_not_called()

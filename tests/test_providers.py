@@ -33,9 +33,9 @@ class ProviderTests(unittest.TestCase):
     def test_missing_completion_and_invalid_catalog_raise_clear_errors(self):
         with patch("foreverairp.providers.request", side_effect=[response({"choices": []}), response({})]):
             provider = CompatibleServer("http://server")
-            with self.assertRaisesRegex(ValueError, "сообщение"):
+            with self.assertRaisesRegex(ValueError, "message"):
                 provider.complete("m", "i", "t")
-            with self.assertRaisesRegex(ValueError, "список"):
+            with self.assertRaisesRegex(ValueError, "list"):
                 provider.models()
 
     def test_http_errors_do_not_echo_keys_or_server_bodies(self):
@@ -49,7 +49,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_connection_errors_are_bounded_and_explained(self):
         with patch("foreverairp.providers.open_url", side_effect=URLError("unavailable")) as http:
-            with self.assertRaisesRegex(ValueError, "соединение"):
+            with self.assertRaisesRegex(ValueError, "connection"):
                 request("http://server/v1")
             self.assertLessEqual(http.call_args.kwargs["timeout"], 60)
 

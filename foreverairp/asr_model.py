@@ -8,6 +8,7 @@ from ssl import SSLError
 from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError, URLError
 
+from .i18n import tr
 from .network import open_url
 
 REVISION = "536b0662742c02347bc0e980a01041f333bce120"
@@ -53,19 +54,19 @@ def _fetch_file(path, size, checksum, cancelled, progress):
                         break
                     received += len(chunk)
                     if received > size:
-                        raise ValueError(f"Размер файла {path.name} превышает ожидаемый.")
+                        raise ValueError(tr("File {0} is larger than expected.", path.name))
                     output.write(chunk)
                     digest.update(chunk)
                     progress(received)
         if received != size or digest.hexdigest() != checksum:
-            raise ValueError(f"Файл {path.name} не прошёл проверку целостности. Повторите скачивание.")
+            raise ValueError(tr("File {0} failed verification. Download it again.", path.name))
         _check_cancelled(cancelled)
         temporary.replace(path)
     except HTTPError as exc:
         exc.close()
-        raise ValueError(f"Hugging Face вернул HTTP {exc.code} для {path.name}. Повторите скачивание.") from exc
+        raise ValueError(tr("Hugging Face returned HTTP {0} for {1}. Try the download again.", exc.code, path.name)) from exc
     except (URLError, HTTPException, TimeoutError, ConnectionError, SSLError) as exc:
-        raise ValueError(f"Не удалось получить {path.name} с Hugging Face. Проверьте соединение и настройки прокси.") from exc
+        raise ValueError(tr("Could not download {0} from Hugging Face. Check your connection and proxy settings.", path.name)) from exc
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -97,7 +98,7 @@ def download_asr_model(directory, cancelled, progress):
             completed += size
             report(0)
     except OSError as exc:
-        raise ValueError(f"Не удалось сохранить модель в {destination}. Проверьте свободное место и доступ к папке.") from exc
+        raise ValueError(tr("Could not save the model to {0}. Check free space and folder permissions.", destination)) from exc
     _check_cancelled(cancelled)
     progress(100)
     return destination

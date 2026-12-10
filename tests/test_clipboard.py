@@ -59,7 +59,7 @@ class ClipboardTests(unittest.TestCase):
         self.put(self.req.packet())
         self.monitor.take()
         collision = replace(self.req, body="different", operation="draft")
-        with self.assertRaisesRegex(ValueError, "идентификатор"):
+        with self.assertRaisesRegex(ValueError, "ID"):
             self.put(collision.packet())
         self.assertFalse(self.monitor.publish(self.result))
         self.assertEqual(self.board.text, collision.packet())
@@ -67,7 +67,7 @@ class ClipboardTests(unittest.TestCase):
     def test_result_for_another_operation_cannot_replace_the_active_request(self):
         self.put(self.req.packet())
         self.monitor.take()
-        with self.assertRaisesRegex(ValueError, "не соответствует"):
+        with self.assertRaisesRegex(ValueError, "does not match"):
             self.monitor.publish(replace(self.result, operation="explain"))
         self.assertEqual(self.board.text, self.req.packet())
         self.assertTrue(self.monitor.publish(self.result))
