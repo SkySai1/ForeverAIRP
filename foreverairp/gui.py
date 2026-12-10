@@ -18,10 +18,11 @@ from .service import Translator
 from .settings import HOTKEYS, Settings, data_dir
 from .voice import run_voice
 from .windows import read_secret, server_key_path, speak_translation, write_secret
-from .wire import MAX_ROWS, Result, pack, unpack
+from .wire import MAX_ROWS, REPLY_OPERATIONS, Result, pack, unpack
 
 
 OPERATION_LABELS = {"translate": "Перевод", "explain": "Объяснение", "suggest": "Варианты ответа",
+                    "reply": "Перевод и ответ", "reply_rp": "Перевод и ответ RP",
                     "draft": "Своя реплика", "voice": "Голосовая реплика"}
 
 
@@ -85,7 +86,7 @@ class App:
         self.values["base_url"].trace_add("write", lambda *_: self._action(self._load_key))
         self._action(self._load_key)
         if not self.status.get():
-            self.status.set("Ожидание запроса. В игре откройте /fairp, выберите действие и нажмите Ctrl+C.")
+            self.status.set("В игре нажмите перо у реплики, выберите действие и нажмите Ctrl+C.")
         self.poll_id = root.after(40, self._drain)
         self.clipboard_id = root.after(200, self._poll_clipboard)
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -383,11 +384,11 @@ class App:
             placed = self.exchange.publish(result)
             self.delivery = None
             if placed:
-                self.status.set("Результат в буфере. Вставьте его в /fairp import.")
+                self.status.set("Результат в буфере. Нажмите Ctrl+V в окне перевода игры.")
                 self.root.bell()
             else:
                 self.status.set("Буфер изменился. Результат сохранён в «Готово для игры».")
-            if fresh and result.operation == "translate":
+            if fresh and (result.operation == "translate" or result.operation in REPLY_OPERATIONS):
                 self._queue_speech(result.texts[0])
         if self.busy:
             return

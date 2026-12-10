@@ -1,25 +1,25 @@
 local _, A = ...
 
-local function label(parent, text, x, y)
+local function label(parent, text, x, y, anchor)
     local font = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    font:SetPoint("TOPLEFT", x, y)
+    font:SetPoint(anchor or "TOPLEFT", x, y)
     font:SetText(text)
     return font
 end
 
-local function button(parent, text, x, y, width, click)
+local function button(parent, text, x, y, width, click, anchor)
     local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
     b:SetSize(width, 24)
-    b:SetPoint("BOTTOMLEFT", x, y)
+    b:SetPoint(anchor or "BOTTOMLEFT", x, y)
     b:SetText(text)
     b:SetScript("OnClick", click)
     return b
 end
 
-local function window(name, title, w, h, x, y)
+local function window(name, title, w, h, x, y, anchor)
     local f = CreateFrame("Frame", name, UIParent, BackdropTemplateMixin and "BackdropTemplate")
     f:SetSize(w, h)
-    f:SetPoint("CENTER", UIParent, "CENTER", x, y)
+    f:SetPoint(anchor or "CENTER", UIParent, "CENTER", x, y)
     f:SetBackdrop({bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
                    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 14})
     f:SetClampedToScreen(true)
@@ -46,6 +46,8 @@ local function edit(parent, x, y, width, height)
     e:SetScript("OnEscapePressed", e.ClearFocus)
     return e
 end
+
+A.ui = {label = label, button = button, window = window}
 
 local chat = window("ForeverAIRPTranslations", "Переводы чата", 440, 265, -200, 125)
 local draft = window("ForeverAIRPDraft", "Реплика для чата", 440, 165, -200, -105)
@@ -206,26 +208,36 @@ local function openJournal()
     journal:Show()
 end
 
+function A.refreshJournal()
+    if journal:IsShown() then renderJournal() end
+end
+
 local function legacyExport()
     openTransfer(A.export(), "Ctrl+C · В очереди: " .. #A.outbox .. " · Вытеснено: " .. A.dropped, true)
 end
 
-local function receive()
-    local packet = field:GetText()
-    if not allowLegacy and A.codec.readable(packet) and packet:sub(1, 6) == "FARP1;" then
-        status:SetText("Для ручного пакета FARP1 откройте /fairp legacyimport.")
-        return
+function A.receivePacket(packet, legacy)
+    if not legacy and A.codec.readable(packet) and packet:sub(1, 6) == "FARP1;" then
+        return nil, "Для пакета FARP1 откройте /fairp legacyimport."
     end
-    local count, newDraft, err = A.import(packet)
-    if not count then status:SetText(err or "Некорректный пакет. Скопируйте результат в ассистенте."); return end
+    local count, newDraft, err, req = A.import(packet)
+    if not count then return nil, err or "Скопируйте готовый результат в ассистенте." end
     renderChat()
-    renderJournal()
-    if newDraft then
-        position = 0
-        showDraft(newDraft)
-        draft:Show()
+    A.refreshJournal()
+    if req and req.fromPanel then
+        if newDraft and not draft:IsShown() then showDraft(newDraft) end
+        A.refreshTranslation(req)
+    elseif newDraft then
+        showDraft(newDraft); draft:Show()
+    elseif #A.history > 0 then
+        chat:Show()
     end
-    if not newDraft and #A.history > 0 then chat:Show() end
+    return count, nil, req
+end
+
+local function receive()
+    local count, err = A.receivePacket(field:GetText(), allowLegacy)
+    if not count then status:SetText(err); return end
     field:ClearFocus()
     transfer:Hide()
 end
@@ -236,23 +248,15 @@ button(chat, "Реплика", 351, 10, 78, function() draft:Show() end)
 button(transfer, "Принять", 14, 10, 105, receive)
 field:SetScript("OnEnterPressed", receive)
 
-local events = CreateFrame("Frame")
-for event in pairs(A.events) do
-    if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then
-        pcall(events.RegisterEvent, events, event)
-    end
-end
-events:SetScript("OnEvent", function(_, event, ...)
-    if A.capture(event, ...) and journal:IsShown() then renderJournal() end
-end)
-
 SLASH_FOREVERAIRP1 = "/fairp"
 SlashCmdList.FOREVERAIRP = function(arg)
-    if arg == "export" then renderJournal(); request("translate")
+    if arg == "settings" then A.openSettings()
+    elseif arg == "journal" then openJournal()
+    elseif arg == "export" then A.exportTranslation()
     elseif arg == "legacy" then legacyExport()
     elseif arg == "legacyimport" then openTransfer(nil, "Вставьте ручной пакет FARP1 и нажмите «Принять».", true)
-    elseif arg == "import" then openTransfer()
+    elseif arg == "import" then A.focusResult()
     elseif arg == "draft" then draft:Show()
     elseif arg == "history" then renderChat(); chat:Show()
-    else openJournal() end
+    else A.openTranslation() end
 end

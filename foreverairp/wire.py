@@ -63,7 +63,8 @@ def unpack(packet, kinds=("C",)):
 
 REQUEST_MARK = "FARP2;Q,"
 RESULT_MARK = "FARP2;R,"
-OPERATIONS = {"translate", "explain", "suggest", "draft", "voice"}
+REPLY_OPERATIONS = {"reply", "reply_rp"}
+OPERATIONS = {"translate", "explain", "suggest", "draft", "voice"} | REPLY_OPERATIONS
 
 
 def _encoded(value, limit, required=False):
@@ -140,8 +141,12 @@ class Result:
     def packet(self):
         fields = _envelope(self.id, self.operation, self.source_id)
         count = 3 if self.operation == "suggest" else 1
-        if len(self.texts) != count or len(set(self.texts)) != count:
-            raise ValueError("Модель вернула неверное количество разных вариантов.")
+        if self.operation in REPLY_OPERATIONS:
+            count = 2
+        if len(self.texts) != count:
+            raise ValueError("Неверное количество текстовых полей в результате.")
+        if self.operation == "suggest" and len(set(self.texts)) != count:
+            raise ValueError("Варианты ответа должны различаться.")
         fields.append(_encoded(self.language, 35, True))
         fields.extend(_encoded(text, MAX_TEXT, True) for text in self.texts)
         return RESULT_MARK + ",".join(fields)

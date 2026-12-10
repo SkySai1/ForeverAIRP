@@ -2,6 +2,9 @@
 ## Title: ForeverAIRP
 ## Notes: Chat translations and roleplay drafts for WoW Forever
 ## Version: 0.1.0
+## SavedVariablesPerCharacter: ForeverAIRPDB
 Core.lua
 Exchange.lua
 Windows.lua
+Panel.lua
+Chat.lua

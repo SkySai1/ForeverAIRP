@@ -121,7 +121,7 @@ class RequestGuiTests(RequestGuiCase):
     def test_npc_explanation_and_three_replies_return_to_selected_lua_journal_row(self):
         game = Game()
         game.capture("Light be with you.", "Страж", "CHAT_MSG_MONSTER_SAY")
-        game.command("")
+        game.command("journal")
         game.click(game.journal, "Объяснить")
         explanation = self.deliver(Request.parse(game.field.text))
         game.deliver(explanation.packet())
@@ -156,7 +156,7 @@ class VoiceRequestTests(RequestGuiCase):
     def test_game_voice_request_uses_local_pcm_asr_then_returns_an_editable_correlated_draft(self):
         game = Game()
         game.capture("Tea?", "Страж", "CHAT_MSG_MONSTER_SAY")
-        game.command("")
+        game.command("journal")
         game.click(game.journal, "Голос")
         query = Request.parse(game.field.text)
         press = threading.Event()
@@ -242,6 +242,17 @@ class VoiceRequestTests(RequestGuiCase):
 
 
 class SpeechTests(RequestGuiCase):
+    def test_reply_operations_speak_only_the_translation_once_per_new_result(self):
+        self.app.values["speak_translations"].set(True)
+        self.provider.complete.return_value = json.dumps({"language": "en", "translation": "Чаю?", "reply": "Please!"})
+        with patch("foreverairp.gui.speak_translation") as speak:
+            for op in ("reply", "reply_rp"):
+                query = request(op, id=op)
+                self.deliver(query)
+                self.deliver(query)
+            self.app.speaker.submit(lambda: None).result(2)
+        self.assertEqual([call.args[0] for call in speak.call_args_list], ["Чаю?", "Чаю?"])
+
     def test_disabled_by_default_but_completion_still_signals(self):
         with patch("foreverairp.gui.speak_translation") as speak:
             self.deliver(request())

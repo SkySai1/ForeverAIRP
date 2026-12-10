@@ -33,14 +33,23 @@ def request(operation="translate", id="req", source_id="line", character="Рун
 
 
 class Game:
-    def __init__(self):
+    def __init__(self, *, saved=None, before_load=None):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.g = self.lua.globals()
         self.lua.execute((ROOT / "tests" / "wow.lua").read_text(encoding="utf-8"))
+        if saved is not None:
+            self.g.ForeverAIRPDB = self.lua.table_from(saved)
+        if before_load:
+            self.lua.execute(before_load)
         self.addon = self.lua.table()
         for line in (ADDON / "ForeverAIRP.toc").read_text().splitlines():
             if line.endswith(".lua"):
                 self.lua.execute((ADDON / line).read_text(encoding="utf-8"), "ForeverAIRP", self.addon)
+        self.g.dispatch("ADDON_LOADED", "ForeverAIRP")
+        self.panel = self.g.ForeverAIRPTranslation
+        self.source = self.g.ForeverAIRPSourceText
+        self.translation = self.g.ForeverAIRPTranslationText
+        self.reply = self.g.ForeverAIRPReplyText
         self.chat = self.g.ForeverAIRPTranslations
         self.journal = self.g.ForeverAIRPJournal
         self.drafts = self.g.ForeverAIRPDraft
@@ -63,12 +72,19 @@ class Game:
         self.deliver(pack(rows))
 
     def deliver(self, packet):
-        self.command("legacyimport" if packet.startswith("FARP1;") else "import")
-        self.field.edit(self.field, packet)
-        self.click(self.transfer, "Принять")
+        if packet.startswith("FARP1;"):
+            self.command("legacyimport")
+            self.field.edit(self.field, packet)
+            self.click(self.transfer, "Принять")
+        else:
+            self.command("import")
+            self.translation.edit(self.translation, packet)
 
     def capture(self, text="Hello", author="Jaina", event="CHAT_MSG_SAY"):
         self.g.dispatch(event, text, author)
+
+    def pen(self, index=None):
+        self.g.clickMessage(self.g.ChatFrame1, index)
 
 
 class MemoryClipboard:

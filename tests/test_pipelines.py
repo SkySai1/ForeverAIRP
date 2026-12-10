@@ -6,6 +6,7 @@ from unittest.mock import Mock
 from foreverairp.context import Profile
 from foreverairp.service import Translator
 from foreverairp.settings import Settings
+from foreverairp.wire import Result
 from support import request
 
 
@@ -94,6 +95,71 @@ class ReplyOptionsTests(PipelineCase):
         with self.assertRaises(OSError):
             self.respond("suggest")
         self.assertEqual(self.respond("suggest").id, "req")
+
+
+class TranslatedReplyTests(PipelineCase):
+    def setUp(self):
+        super().setUp()
+        self.answer = {"language": "orc", "translation": "Победы!", "reply": "Auch dir!"}
+        self.provider.complete.return_value = json.dumps(self.answer)
+
+    def test_one_call_returns_reader_translation_then_character_reply_for_both_actions(self):
+        for action in ("reply", "reply_rp"):
+            with self.subTest(action=action):
+                result = self.respond(action)
+                self.assertEqual(result, Result("req", action, "line", "orc", ("Победы!", "Auch dir!")))
+                self.assertEqual(Result.parse(result.packet()), result)
+                instruction = self.provider.complete.call_args.args[1]
+                self.assertIn("into ru", instruction)
+                self.assertIn("in de", instruction)
+        self.assertEqual(self.provider.complete.call_count, 2)
+
+    def test_plain_reply_uses_selected_line_and_history_as_data_even_when_rp_enabled(self):
+        history = [{"author": "Thrall", "text": "The pass is clear."}]
+        self.respond("reply", history=history)
+        _, instruction, payload = self.provider.complete.call_args.args
+        data = json.loads(payload)
+        self.assertEqual((data["selected"]["text"], data["history"]), ("Lok'tar!", history))
+        for text in ("Lok'tar!", history[0]["text"], self.profile.style, self.settings.rp_prompt):
+            self.assertNotIn(text, instruction)
+        self.assertIn("plain conversational", instruction)
+
+    def test_explicit_rp_uses_profile_style_for_reply_with_global_switch_off(self):
+        self.service = Translator(self.provider, replace(self.settings, rp=False))
+        self.respond("reply_rp")
+        instruction = self.provider.complete.call_args.args[1]
+        self.assertIn("only to the reply", instruction)
+        self.assertIn(self.profile.style, instruction)
+        self.assertNotIn(self.settings.rp_prompt, instruction)
+
+    def test_rp_falls_back_to_general_direction_and_respects_explicit_source(self):
+        self.profile = replace(self.profile, style="")
+        self.service = Translator(self.provider, replace(self.settings, source="zh-Hant"))
+        row = self.respond("reply_rp")
+        self.assertEqual(row.language, "zh-Hant")
+        self.assertIn(self.settings.rp_prompt, self.provider.complete.call_args.args[1])
+
+    def test_translation_and_reply_may_match_and_still_have_distinct_fields(self):
+        self.provider.complete.return_value = json.dumps(dict(self.answer, translation="Эй!", reply="Эй!"))
+        self.assertEqual(self.respond("reply").texts, ("Эй!", "Эй!"))
+
+    def test_missing_empty_oversize_or_invalid_reply_never_returns_a_partial_result(self):
+        for action in ("reply", "reply_rp"):
+            for bad in ({"translation": "Hi", "language": "en"}, dict(self.answer, reply=None),
+                        dict(self.answer, translation=" "), dict(self.answer, reply="я" * 1025),
+                        dict(self.answer, language="auto")):
+                self.provider.complete.return_value = json.dumps(bad)
+                with self.subTest(action=action, fields=bad.keys()), self.assertRaises(ValueError):
+                    self.respond(action)
+        self.provider.complete.return_value = json.dumps(self.answer)
+        self.assertEqual(self.respond("reply_rp").texts[1], "Auch dir!")
+
+    def test_invalid_outgoing_language_prevents_both_requests(self):
+        self.service = Translator(self.provider, replace(self.settings, draft_target="skip translation"))
+        for action in ("reply", "reply_rp"):
+            with self.assertRaises(ValueError):
+                self.respond(action)
+        self.provider.complete.assert_not_called()
 
 
 class OutgoingPipelineTests(PipelineCase):

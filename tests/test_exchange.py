@@ -8,7 +8,7 @@ from support import Game, draft, request
 class JournalTests(unittest.TestCase):
     def setUp(self):
         self.game = Game()
-        self.game.command("")
+        self.game.command("journal")
 
     def action(self, label):
         self.game.click(self.game.journal, label)
@@ -76,7 +76,7 @@ class CorrelationTests(unittest.TestCase):
         self.game = Game()
         self.game.capture("Hello")
         self.game.command("export")
-        self.request = Request.parse(self.game.field.text)
+        self.request = Request.parse(self.game.source.text)
         self.result = Result(self.request.id, "translate", self.request.source_id, "en", ("Привет",))
         self.receive = self.game.addon["import"]
 
@@ -84,7 +84,8 @@ class CorrelationTests(unittest.TestCase):
         for bad in (replace(self.result, id="unknown"), replace(self.result, operation="explain"),
                     replace(self.result, source_id="other"), self.request):
             self.game.deliver(bad.packet())
-            self.assertTrue(self.game.transfer.shown)
+            self.assertTrue(self.game.panel.shown)
+            self.assertEqual(self.game.translation.text, "")
         self.assertEqual((len(self.game.addon.history), len(self.game.addon.outbox)), (0, 1))
 
     def test_first_result_is_idempotent_and_conflicting_replay_cannot_replace_it(self):
@@ -94,11 +95,11 @@ class CorrelationTests(unittest.TestCase):
         row = self.game.addon.history[1]
         self.assertEqual((len(self.game.addon.history), row.requestID, row.text), (1, self.request.id, "Привет"))
         self.assertEqual((len(self.game.addon.journal), len(self.game.addon.outbox)), (1, 0))
-        self.assertTrue(self.game.transfer.shown)
+        self.assertEqual(self.game.translation.text, "Привет")
 
     def test_out_of_order_results_keep_the_original_author_and_line(self):
         self.game.capture("Well?", "Анна", "CHAT_MSG_GUILD")
-        self.game.command("")
+        self.game.command("journal")
         self.game.click(self.game.journal, "Объяснить")
         other = Request.parse(self.game.field.text)
         self.game.deliver(Result(other.id, other.operation, other.source_id, "ru", ("Объяснение",)).packet())
@@ -108,7 +109,7 @@ class CorrelationTests(unittest.TestCase):
         self.assertEqual(self.game.addon.outbox[1].id, other.source_id)
 
     def test_invalid_last_variant_rolls_back_all_then_player_chooses_and_edits_second(self):
-        self.game.command("")
+        self.game.command("journal")
         self.game.click(self.game.journal, "Варианты ответа")
         q = Request.parse(self.game.field.text)
         result = Result(q.id, q.operation, q.source_id, "en", ("A", "B | C", "D"))
@@ -127,9 +128,8 @@ class CorrelationTests(unittest.TestCase):
     def test_unmatched_old_format_requires_explicit_legacy_import(self):
         packet = pack([draft()])
         self.game.command("import")
-        self.game.field.edit(self.game.field, packet)
-        self.game.click(self.game.transfer, "Принять")
-        self.assertTrue(self.game.transfer.shown)
+        self.game.translation.edit(self.game.translation, packet)
+        self.assertTrue(self.game.panel.shown)
         self.assertEqual(len(self.game.addon.drafts), 0)
         self.game.deliver(packet)
         self.assertEqual(len(self.game.addon.drafts), 1)
@@ -137,10 +137,11 @@ class CorrelationTests(unittest.TestCase):
     def test_evicted_source_can_receive_pending_translation_without_changing_new_selection(self):
         for i in range(121):
             self.game.capture(str(i))
+        self.game.pen()
         self.game.deliver(self.result.packet())
         self.assertEqual(self.game.addon.history[1].author, "Jaina")
         self.game.command("export")
-        self.assertEqual(Request.parse(self.game.field.text).original, "120")
+        self.assertEqual(Request.parse(self.game.source.text).original, "120")
 
     def test_legacy_client_chat_functions_insert_without_sending(self):
         self.game.lua.execute("ChatEdit_GetActiveWindow = ChatFrameUtil.GetActiveWindow; "
@@ -159,7 +160,7 @@ class PacketTests(unittest.TestCase):
                 Request.parse(bad)
 
     def test_standalone_only_for_player_operations(self):
-        for op in ("translate", "explain", "suggest"):
+        for op in ("translate", "explain", "suggest", "reply", "reply_rp"):
             with self.subTest(op=op), self.assertRaises(ValueError):
                 request(op, source_id="").packet()
         for op in ("voice", "draft"):
@@ -189,3 +190,11 @@ class PacketTests(unittest.TestCase):
         for texts in (("x",), ("x", "y", "x"), ("x", "", "y"), ("x", "y", "z", "w")):
             with self.subTest(texts=texts), self.assertRaises(ValueError):
                 replace(row, texts=texts).packet()
+
+    def test_combined_results_require_two_bounded_fields_in_order(self):
+        for operation in ("reply", "reply_rp"):
+            result = Result("q", operation, "s", "en", ("я" * 1024, "Ответ"))
+            self.assertEqual(Result.parse(result.packet()), result)
+            for texts in (("x",), ("x", "y", "z"), ("x", " "), ("x", "я" * 1025)):
+                with self.subTest(operation=operation, count=len(texts)), self.assertRaises(ValueError):
+                    replace(result, texts=texts).packet()

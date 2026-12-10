@@ -78,25 +78,52 @@ local function validUTF8(s)
     return true
 end
 
-function A.capture(event, text, author, _, fullName, _, _, _, _, baseName)
+local nativeLines = {}
+local lastEvent, lastTime, lastViews
+
+-- A chat filter runs once per chat frame. The event frame also captures lines from hidden channels.
+function A.captureForFrame(view, event, text, author, _, fullName, _, _, _, _, baseName, _, lineID)
     local channel = A.events[event]
     if not channel or not readable(text) or not readable(author) then return end
+    if (issecretvalue and issecretvalue(lineID)) or type(lineID) ~= "number" or lineID <= 0 then lineID = nil end
+    if lineID and nativeLines[lineID] then return nativeLines[lineID] end
     if channel == "CHANNEL" then
         local name = readable(baseName) and baseName ~= "" and baseName or fullName
         if readable(name) and name ~= "" then channel = "CHANNEL:" .. clean(name) end
     end
     text, author = clean(text), clean(author)
+    if channel:match("^NPC_") or channel:match("^BOSS_") then
+        -- FrameXML expands the speaker placeholder in monster dialogue before displaying it.
+        text = text:gsub("%%([%%s])", function(code) return code == "s" and author or "%" end)
+    end
     if #text > 2048 or #author > 128 or #channel > 128 or not hasText(text) then return end
     if not validUTF8(text) or not validUTF8(author) or not validUTF8(channel) then return end
+    local last = A.journal[#A.journal]
+    -- Without a native ID, only share the current dispatch between different observers in this frame.
+    local frameTime = not lineID and GetTime()
+    if not lineID and lastViews and lastTime == frameTime and lastEvent == event and not lastViews[view] and
+        last.text == text and last.author == author and last.channel == channel then
+        lastViews[view] = true
+        return last
+    end
     if #A.outbox == 120 then
         table.remove(A.outbox, 1)
         A.dropped = A.dropped + 1
     end
-    local row = {id = A.nextID(), channel = channel, author = author, text = text}
+    local row = {id = A.nextID(), channel = channel, author = author, text = text, lineID = lineID}
     A.outbox[#A.outbox + 1] = row
-    if #A.journal == 120 then table.remove(A.journal, 1) end
+    if #A.journal == 120 then
+        local old = table.remove(A.journal, 1)
+        if old.lineID then nativeLines[old.lineID] = nil end
+    end
     A.journal[#A.journal + 1] = row
+    if lineID then nativeLines[lineID] = row end
+    lastEvent, lastTime, lastViews = event, frameTime, not lineID and {[view] = true} or nil
     return row
+end
+
+function A.capture(event, ...)
+    return A.captureForFrame(A, event, ...)
 end
 
 local function unhex(s, limit)

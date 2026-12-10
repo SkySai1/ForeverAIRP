@@ -34,12 +34,16 @@ ForeverAIRP состоит из аддона для World of Warcraft Forever и
 | Ассистент — интеграция с Windows | `test_windows.WindowsTests` |
 | Ассистент — системный прокси Windows | `test_proxy.SystemProxyTests` |
 | Аддон — журнал, выбор реплики и действия | `test_exchange.JournalTests` |
+| Аддон — иконка мини-карты, видимость и положение окна | `test_panel.PanelSettingsTests` |
+| Аддон — перо в строках чата и выбор по ссылке | `test_panel.ChatLinkTests` |
+| Аддон — запрос и вставка результата в компактном окне | `test_panel.CompactTranslationTests` |
 | Аддон — сопоставление результата и выбор черновика | `test_exchange.CorrelationTests` |
 | Обмен FARP2 — маркировка и границы полей | `test_exchange.PacketTests` |
 | Ассистент — монитор буфера, очередь и уведомление | `test_clipboard.ClipboardTests`, `test_clipboard.WindowsClipboardTests`, `test_request_gui.RequestGuiTests` |
 | Ассистент — профили, память бесед и повторная доставка | `test_context.ContextTests` |
 | Ассистент — объяснение терминов | `test_pipelines.ExplanationTests` |
 | Ассистент — варианты ответа | `test_pipelines.ReplyOptionsTests` |
+| Ассистент — перевод с разговорным или ролевым ответом | `test_pipelines.TranslatedReplyTests` |
 | Ассистент — текстовый и голосовой ответ на запрос | `test_pipelines.OutgoingPipelineTests`, `test_request_gui.VoiceRequestTests` |
 | Ассистент — локальное озвучивание переводов | `test_request_gui.SpeechTests` |
 

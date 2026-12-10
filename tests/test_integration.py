@@ -31,8 +31,7 @@ class ExchangeTests(GuiCase):
         self.assertEqual(list(game.lines.messages.values()), ["[GUILD] Ира (en): Привет"])
         self.assertEqual(game.addon.history[1].id, next(iter(self.app.inbox.records)))
 
-    def test_game_event_to_http_translation_and_reviewed_draft_in_chat(self):
-        game = Game()
+    def connect_server(self, respond):
         requests = []
 
         class CompatibleHandler(BaseHTTPRequestHandler):
@@ -43,8 +42,8 @@ class ExchangeTests(GuiCase):
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 requests.append((self.path, data))
                 content = json.loads(data["messages"][1]["content"])
-                output = "*Packs the pipe with tobacco.*" if "utterance" in content else "За Азерот!"
-                reply = json.dumps({"choices": [{"message": {"content": json.dumps({"language": "en", "text": output})}}]}).encode()
+                answer = respond(data["messages"][0]["content"], content)
+                reply = json.dumps({"choices": [{"message": {"content": json.dumps(answer)}}]}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(reply)))
@@ -58,19 +57,31 @@ class ExchangeTests(GuiCase):
         self.addCleanup(server.shutdown)
         self.app.values["base_url"].set(f"http://127.0.0.1:{server.server_port}/v1")
         self.app.values["server_model"].set("test-model")
+        return requests
+
+    def test_game_event_to_http_translation_and_reviewed_draft_in_chat(self):
+        def respond(_, content):
+            output = "*Packs the pipe with tobacco.*" if "utterance" in content else "За Азерот!"
+            return {"language": "en", "text": output}
+
+        requests = self.connect_server(respond)
+        game = Game()
         game.capture("For Azeroth!", "Ира", "CHAT_MSG_GUILD")
-        game.command("")
-        game.click(game.journal, "Перевести")
-        query = Request.parse(game.field.text)
-        self.clipboard.put(game.field.text)
+        game.pen()
+        game.click(game.panel, "Перевести")
+        query = Request.parse(game.source.text)
+        self.clipboard.put(game.source.text)
         self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
         self.assertEqual(len(self.app.outputs), 1, self.app.status.get())
         game.deliver(self.clipboard.text)
         game.deliver(self.clipboard.text)
         self.assertEqual(list(game.lines.messages.values()), ["[GUILD] Ира (en): За Азерот!"])
+        self.assertEqual(game.translation.text, "За Азерот!")
+        self.assertFalse(game.chat.shown or game.drafts.shown)
         self.assertEqual(game.addon.history[1].requestID, query.id)
         self.assertEqual(len(game.addon.outbox), 0)
         self.app.values["rp"].set(True)
+        game.command("journal")
         editor = game.child(game.journal, "EditBox")
         editor.edit(editor, "*Набиваю трубку табаком.*")
         game.click(game.journal, "Своя реплика")
@@ -88,3 +99,33 @@ class ExchangeTests(GuiCase):
         outgoing = json.loads(requests[1][1]["messages"][1]["content"])
         self.assertEqual((outgoing["utterance"], outgoing["selected"]["author"]), ("*Набиваю трубку табаком.*", "Ира"))
         self.assertEqual(self.root.bell.call_count, 2)
+
+    def test_chat_pencil_to_http_plain_and_rp_replies_and_manual_chat_paste(self):
+        def respond(instruction, payload):
+            self.assertEqual(payload["selected"]["text"], "Tea?")
+            reply = "*Raises a cup.*" if "royal court" in instruction else "Yes, please."
+            return {"language": "en", "translation": "Чаю?", "reply": reply}
+
+        calls = self.connect_server(respond)
+        self.app.values["rp_prompt"].set("Speak as at the royal court.")
+        game = Game()
+        game.capture("Tea?", "Страж", "CHAT_MSG_MONSTER_SAY")
+        game.capture("Next!", "Капитан", "CHAT_MSG_YELL")
+        game.pen(1)
+        for label, expected in (("Ответить", "Yes, please."), ("Ответить RP", "*Raises a cup.*")):
+            game.click(game.panel, label)
+            self.assertTrue(game.source.focus and game.source.highlight)
+            packet = game.source.text
+            for _ in range(2):
+                self.clipboard.put(packet)
+                self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
+                game.translation.edit(game.translation, self.clipboard.text)
+                self.assertEqual((game.translation.text, game.reply.text), ("Чаю?", expected))
+                self.assertTrue(game.reply.focus and game.reply.highlight)
+            self.assertIsNone(game.g.activeChat)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(list(game.addon.drafts.values()), ["Yes, please.", "*Raises a cup.*"])
+        self.clipboard.put(game.reply.text)
+        game.g.ChatFrameUtil.OpenChat("", game.g.DEFAULT_CHAT_FRAME)
+        game.g.activeChat.Insert(game.g.activeChat, self.clipboard.text)
+        self.assertEqual((game.g.activeChat.text, game.g.sent), ("*Raises a cup.*", 0))
