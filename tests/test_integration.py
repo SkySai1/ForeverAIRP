@@ -1,15 +1,87 @@
 import io
 import json
 import threading
+import time
+from functools import partial
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlencode, urlsplit
 
+import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from foreverairp import plan
+from foreverairp.providers import ChatGPTPlan
 from foreverairp.wire import RESULT_MARK, Request
 from support import Game, GuiCase
 
 
 class ExchangeTests(GuiCase):
+    def test_browser_sign_in_verifies_identity_before_loading_models_and_translating_game_chat(self):
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        public = jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key(), as_dict=True)
+        authorization = {}
+        calls = []
+
+        def browser(url):
+            authorization.update(parse_qs(urlsplit(url).query))
+            callback = urlsplit(authorization["redirect_uri"][0])
+            connection = HTTPConnection(callback.hostname, callback.port, timeout=3)
+            self.addCleanup(connection.close)
+            fields = urlencode(dict(code="test-code", client_id="issued-client", state=authorization["state"][0]))
+            connection.request("GET", callback.path + "?" + fields)
+            return True
+
+        def transport(req, **_):
+            calls.append(req.full_url)
+            if req.full_url == plan.TOKEN_URL:
+                form = parse_qs(req.data.decode())
+                self.assertEqual(form["redirect_uri"], authorization["redirect_uri"])
+                self.assertEqual((form["client_id"], form["code"]), (["issued-client"], ["test-code"]))
+                now = int(time.time())
+                token = jwt.encode(dict(iss=plan.ISSUER, sub="test-player", aud="issued-client",
+                                        iat=now + 3, nbf=now + 3, exp=now + 3600, nonce=authorization["nonce"][0]),
+                                   private_key, algorithm="RS256", headers={"kid": "new-key"})
+                data = dict(id_token=token, scope=plan.SCOPE, access_token="test-access", expires_in=3600)
+            elif req.full_url == plan.ISSUER + "/.well-known/jwks.json":
+                self.assertIsNone(req.get_header("Authorization"))
+                self.assertEqual(req.get_header("Cache-control"), "no-cache")
+                keys = [] if calls.count(req.full_url) == 1 else [{**public, "kid": "new-key", "use": "sig"}]
+                data = {"keys": keys}
+            else:
+                self.assertEqual(req.get_header("Authorization"), "Bearer test-access")
+                if req.full_url == ChatGPTPlan.URL + "/responses":
+                    self.assertEqual(json.loads(req.data)["model"], "account-model")
+                    delta = {"type": "response.output_text.delta", "delta": '{"language":"en","text":"Привет"}'}
+                    return io.BytesIO(b"data: " + json.dumps(delta).encode()
+                                      + b'\n\ndata: {"type":"response.completed"}\n\n')
+                self.assertEqual(req.full_url, ChatGPTPlan.URL + "/models")
+                data = {"models": [{"slug": "account-model", "display_name": "Test model", "visibility": "list"}]}
+            return io.BytesIO(json.dumps(data).encode())
+
+        saved = {}
+        self.enterContext(patch.object(plan, "read_secret", side_effect=lambda path: saved.get(path, b"")))
+        self.enterContext(patch.object(plan, "write_secret", side_effect=saved.__setitem__))
+        self.enterContext(patch.object(plan, "authorization_code", partial(plan.authorization_code, open_browser=browser)))
+        self.enterContext(patch("foreverairp.providers.open_url", side_effect=transport))
+        self.app.sign_in()
+        self.finish_job()
+        self.assertEqual(self.app.values["plan_model"].get(), "account-model", self.app.status.get())
+        self.assertEqual(plan.PlanSession(self.directory).token(), "test-access")
+        game = Game()
+        game.capture("Hello", "Jaina")
+        game.pen()
+        game.click(game.panel, "Перевести")
+        self.clipboard.put(game.technical.text)
+        self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
+        game.deliver(self.clipboard.text)
+        self.assertEqual((game.translation.text, game.g.sent), ("Привет", 0))
+        key_url = plan.ISSUER + "/.well-known/jwks.json"
+        self.assertEqual(calls, [plan.TOKEN_URL, key_url, key_url,
+                                 ChatGPTPlan.URL + "/models", ChatGPTPlan.URL + "/responses"])
+
     def test_french_game_request_through_http_has_copyable_metadata_in_russian_transaction_view(self):
         calls = self.connect_server(lambda *_: {"language": "fr", "text": "Привет, друг!"})
         game = Game(before_load='function GetLocale() return "frFR" end')

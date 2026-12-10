@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -16,6 +17,107 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from foreverairp.plan import ISSUER, NEW_CLIENT, SCOPE, PlanSession, authorization_code, verify_identity
+
+
+class IdentityVerificationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        public = jwt.algorithms.RSAAlgorithm.to_jwk(cls.key.public_key(), as_dict=True)
+        cls.jwk = {**public, "alg": "RS256", "kid": "current", "use": "sig"}
+
+    def setUp(self):
+        self.now = int(time.time())
+        self.http = self.enterContext(patch("foreverairp.plan.request"))
+        self.http.side_effect = lambda *a, **kw: self.key_set([self.jwk])
+        self.claims = dict(iss=ISSUER, sub="test-subject", aud="issued-client", iat=self.now,
+                           exp=self.now + 3600, nonce="attempt-nonce")
+
+    @staticmethod
+    def key_set(keys):
+        return io.BytesIO(json.dumps({"keys": keys}).encode())
+
+    def token(self, *, key=None, **claims):
+        return jwt.encode({**self.claims, **claims}, key or self.key, algorithm="RS256", headers={"kid": "current"})
+
+    def verify(self, token):
+        with patch("jwt.api_jwt.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.fromtimestamp(self.now, timezone.utc)
+            return verify_identity(token, "issued-client", "attempt-nonce")
+
+    def test_new_id_token_survives_small_difference_between_issuer_and_windows_time(self):
+        token = self.token(iat=self.now + 3, nbf=self.now + 3)
+        self.assertEqual(self.verify(token)["sub"], "test-subject")
+
+    def test_clock_outside_tolerance_and_expired_identity_remain_rejected(self):
+        for claim in ({"iat": self.now + 90}, {"nbf": self.now + 90}, {"exp": self.now - 90}):
+            with self.subTest(claim=claim), self.assertRaisesRegex(ValueError, "clock"):
+                self.verify(self.token(**claim))
+
+    def test_key_rotation_gets_the_current_key_before_verifying_signature(self):
+        self.http.side_effect = [self.key_set([{**self.jwk, "kid": "previous"}]), self.key_set([self.jwk])]
+        self.assertEqual(self.verify(self.token())["aud"], "issued-client")
+        self.assertEqual(self.http.call_count, 2)
+
+    def test_empty_key_set_during_rollover_is_retried(self):
+        self.http.side_effect = [self.key_set([]), self.key_set([self.jwk])]
+        self.assertEqual(self.verify(self.token())["sub"], "test-subject")
+        self.assertEqual(self.http.call_count, 2)
+
+    def test_persistent_key_unavailability_is_distinct_from_an_invalid_signature(self):
+        self.http.side_effect = lambda *a, **kw: self.key_set([])
+        with self.assertRaisesRegex(ValueError, "signing key"):
+            self.verify(self.token())
+        self.assertLessEqual(self.http.call_count, 2)
+
+    def test_temporary_key_download_failure_retries_without_exchanging_the_code_again(self):
+        self.http.side_effect = [ValueError("HTTP 503"), self.key_set([self.jwk])]
+        self.assertEqual(self.verify(self.token())["nonce"], "attempt-nonce")
+        self.assertEqual(self.http.call_count, 2)
+
+    def test_wrong_signature_is_rejected_without_retrying_or_disclosing_token(self):
+        wrong_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        token = self.token(key=wrong_key)
+        with self.assertRaisesRegex(ValueError, "signature") as error:
+            self.verify(token)
+        self.assertNotIn(token, str(error.exception))
+        self.assertNotIn("test-subject", str(error.exception))
+        self.http.assert_called_once()
+
+    def test_issuer_audience_and_nonce_failures_identify_the_failed_check(self):
+        for changes, text in (({"iss": "https://other.invalid"}, "issuer"), ({"aud": "other-client"}, "client"),
+                              ({"nonce": "different"}, "session")):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, text):
+                self.verify(self.token(**changes))
+        del self.claims["nonce"]
+        with self.assertRaisesRegex(ValueError, "nonce"):
+            self.verify(self.token())
+
+    def test_multi_audience_identity_requires_the_registered_authorized_party(self):
+        audiences = ["issued-client", "other-client"]
+        self.assertEqual(self.verify(self.token(aud=audiences, azp="issued-client"))["sub"], "test-subject")
+        for changes in ({"aud": audiences}, {"aud": audiences, "azp": "other-client"}, {"azp": "other-client"}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "client"):
+                self.verify(self.token(**changes))
+
+    def test_bad_identity_during_reauthorization_keeps_the_working_profile(self):
+        tokens = dict(scope=SCOPE, access_token="working", refresh_token="refresh",
+                      expires_in=3600, id_token=self.token())
+        with tempfile.TemporaryDirectory() as temp:
+            saved = {}
+            self.enterContext(patch("foreverairp.plan.read_secret", side_effect=lambda path: saved.get(path, b"")))
+            self.enterContext(patch("foreverairp.plan.write_secret", side_effect=saved.__setitem__))
+            self.enterContext(patch("foreverairp.plan.authorization_code",
+                                    return_value=({"client_id": "issued-client"}, "attempt-nonce")))
+            exchange = self.enterContext(patch("foreverairp.plan.exchange", return_value=tokens))
+            session = PlanSession(Path(temp))
+            session.sign_in()
+            stored = saved.copy()
+            exchange.return_value = {**tokens, "access_token": "unverified", "id_token": self.token(aud="other")}
+            with self.assertRaisesRegex(ValueError, "different client"):
+                session.sign_in()
+            self.assertEqual(saved, stored)
+            self.assertEqual(PlanSession(Path(temp)).token(), "working")
 
 
 class PlanTests(unittest.TestCase):
@@ -169,7 +271,7 @@ class PlanTests(unittest.TestCase):
         payload = json.dumps({"keys": [{**public, "kid": "test-key", "use": "sig"}]}).encode()
         with patch("foreverairp.plan.request", side_effect=lambda *a, **kw: io.BytesIO(payload)) as http:
             self.assertEqual(verify_identity(token, "client", "bound")["sub"], "subject")
-            http.assert_called_once_with(ISSUER + "/.well-known/jwks.json", timeout=10)
+            http.assert_called_once_with(ISSUER + "/.well-known/jwks.json", timeout=10, revalidate=True)
             for audience, nonce in [("different", "bound"), ("client", "other")]:
                 with self.subTest(audience=audience, nonce=nonce), self.assertRaises(ValueError):
                     verify_identity(token, audience, nonce)

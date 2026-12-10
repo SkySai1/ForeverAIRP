@@ -80,6 +80,15 @@ class ExecutableTests(unittest.TestCase):
             with self.subTest(language=lang):
                 self.assertEqual(self.archive.extract(str(path)), (ROOT / path).read_bytes())
 
+    def test_chatgpt_sign_in_includes_jwt_and_the_windows_rsa_backend(self):
+        modules = self.archive.open_embedded_archive("PYZ.pyz").toc
+        for module in ("foreverairp.plan", "jwt.api_jwt", "jwt.api_jwk",
+                       "cryptography.hazmat.primitives.asymmetric.rsa"):
+            self.assertIn(module, modules)
+        bindings = Path("cryptography", "hazmat", "bindings")
+        self.assertTrue(any(path.parent == bindings and path.match("_rust*.pyd")
+                            for path in map(Path, self.archive.toc)))
+
     def test_window_icon_is_available_as_a_transparent_image(self):
         from PIL import Image
 

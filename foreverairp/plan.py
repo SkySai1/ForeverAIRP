@@ -23,6 +23,7 @@ AUTHORIZE = ISSUER + "/api/accounts/authorize"
 TOKEN_URL = ISSUER + "/api/accounts/oauth/token"
 SCOPE = "chatgpt.tokens.use.direct"
 NEW_CLIENT = "dynamic_agent_client"
+ID_TOKEN_CLOCK_TOLERANCE = 5
 
 
 def exchange(fields):
@@ -31,26 +32,53 @@ def exchange(fields):
         return read_json(response)
 
 
-class _SigningKeys(jwt.PyJWKClient):
-    def fetch_data(self):
-        with request(self.uri, timeout=self.timeout) as response:
-            return read_json(response)
+def _signing_key(kid):
+    # A new key may appear between token issuance and publication of the public set.
+    for attempt in range(2):
+        try:
+            with request(ISSUER + "/.well-known/jwks.json", timeout=10, revalidate=True) as response:
+                data = read_json(response)
+        except ValueError as exc:
+            if attempt == 1:
+                raise ValueError(tr("Could not load the OpenAI signing keys. {0}", exc)) from exc
+            continue
+        try:
+            keys = jwt.PyJWKSet.from_dict(data).keys
+        except jwt.PyJWKSetError:
+            continue
+        for key in keys:
+            if key.key_id == kid and key.public_key_use in (None, "sig") and key.algorithm_name == "RS256":
+                return key.key
+    raise ValueError(tr("OpenAI has not published a matching signing key. Try signing in again shortly."))
 
 
 def verify_identity(token, client_id, nonce):
-    jwks = _SigningKeys(ISSUER + "/.well-known/jwks.json", timeout=10, cache_jwk_set=False)
     try:
         header = jwt.get_unverified_header(token)
         if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str) or not header["kid"]:
             raise ValueError(tr("Invalid OpenAI signature parameters."))
-        claims = jwt.decode(token, jwks.get_signing_key_from_jwt(token).key, algorithms=["RS256"],
-                            audience=client_id, issuer=ISSUER,
+        claims = jwt.decode(token, _signing_key(header["kid"]), algorithms=["RS256"],
+                            audience=client_id, issuer=ISSUER, leeway=ID_TOKEN_CLOCK_TOLERANCE,
                             options={"require": ["iss", "aud", "exp", "iat", "sub", "nonce"]})
+    except (jwt.ImmatureSignatureError, jwt.ExpiredSignatureError) as exc:
+        raise ValueError(tr("The OpenAI ID token is outside its validity period. Check the Windows clock and sign in again.")) from exc
+    except jwt.MissingRequiredClaimError as exc:
+        raise ValueError(tr("The OpenAI ID token is missing the required field {0}. Sign in again.", exc.claim)) from exc
+    except jwt.InvalidIssuerError as exc:
+        raise ValueError(tr("The ID token issuer does not match OpenAI. Sign in again.")) from exc
+    except jwt.InvalidAudienceError as exc:
+        raise ValueError(tr("The OpenAI ID token was issued for a different client. Sign in again.")) from exc
+    except jwt.InvalidSignatureError as exc:
+        raise ValueError(tr("The OpenAI ID token signature is invalid. Sign in again.")) from exc
     except jwt.PyJWTError as exc:
         raise ValueError(tr("Could not verify the OpenAI account identity. Sign in again.")) from exc
     signed_nonce = claims["nonce"]
     if not isinstance(signed_nonce, str) or not secrets.compare_digest(signed_nonce.encode(), nonce.encode()):
         raise ValueError(tr("Could not verify the OpenAI session."))
+    audiences = claims["aud"]
+    needs_authorized_party = "azp" in claims or (isinstance(audiences, list) and len(audiences) > 1)
+    if needs_authorized_party and claims.get("azp") != client_id:
+        raise ValueError(tr("The OpenAI ID token was issued for a different client. Sign in again."))
     if not isinstance(claims["sub"], str) or not claims["sub"].strip():
         raise ValueError(tr("OpenAI did not return an account ID."))
     return claims

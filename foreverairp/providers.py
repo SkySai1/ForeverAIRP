@@ -9,8 +9,11 @@ from .i18n import tr
 from .network import open_url
 
 
-def request(url, *, token="", data=None, content_type="application/json", accept="application/json", timeout=45):
+def request(url, *, token="", data=None, content_type="application/json", accept="application/json",
+            timeout=45, revalidate=False):
     headers = {"Accept": accept}
+    if revalidate:
+        headers["Cache-Control"] = "no-cache"
     if data is not None:
         headers["Content-Type"] = content_type
     if token:

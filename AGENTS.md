@@ -25,7 +25,7 @@ Maintain at least five independent behavioural tests for each of the four core a
 | Addon — translation window and channel filter | `test_addon.TranslationWindowTests` |
 | Addon — draft window and chat insertion | `test_addon.DraftWindowTests` |
 | Assistant — chat intake | `test_intake.IntakeTests` |
-| Assistant — server and plan model selection | `test_providers.ProviderTests`, `test_plan.PlanTests` |
+| Assistant — server, ChatGPT sign-in, identity verification and plan model selection | `test_providers.ProviderTests`, `test_plan.PlanTests`, `test_plan.IdentityVerificationTests`, `test_integration.ExchangeTests` |
 | Assistant — local speech recognition | `test_voice.RecognitionTests` |
 | Assistant — speech model download | `test_asr_model.ModelDownloadTests`, `test_asr_model.DownloadGuiTests` |
 | Assistant — push-to-talk recording | `test_voice.PushToTalkTests` |
