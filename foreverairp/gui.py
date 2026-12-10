@@ -843,12 +843,18 @@ class App:
         self.root.destroy()
 
 
-def main():
+def create_app(directory, *, visible=True):
     root = tk.Tk()
+    if not visible:
+        root.withdraw()
     if sys.platform == "win32" and getattr(sys, "frozen", False):
         root.iconbitmap(default=sys.executable)
     else:
         icon = tk.PhotoImage(master=root, file=Path(__file__).with_name("assets") / "ForeverAIRP.png")
         root.iconphoto(True, icon)
-    App(root, data_dir())
-    root.mainloop()
+    return App(root, directory)
+
+
+def main():
+    app = create_app(data_dir())
+    app.root.mainloop()

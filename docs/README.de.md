@@ -19,6 +19,8 @@ py -3.11 -m venv .venv
 
 Mit 64-Bit-Python erstellt `.\build-exe.ps1` die Datei `dist\ForeverAIRP.exe` mit Übersetzungen, Hinweistönen und Sprachbibliotheken. Zum ersten Build werden Abhängigkeiten heruntergeladen. Für ein eigenes Symbol verwende `.\build-exe.ps1 -IconPath '.\symbol.png'` mit einer quadratischen PNG-Datei ab 256 × 256 Pixeln oder einer ICO-Datei.
 
+Aktiviere auf dem Build-Rechner im Python-Installationsprogramm für Windows die Komponente **tcl/tk and IDLE**. Vor dem Ersetzen der EXE in `dist` öffnet das Skript die Oberfläche mit einem temporären Profil und prüft, ob Tcl/Tk aus der EXE geladen wurde. Die fertige EXE kannst du auf einen Rechner ohne Python kopieren.
+
 ## Verbindung und Sprachen
 
 Das Addon übernimmt die Textsprache des Spielclients. Der Assistent verwendet standardmäßig die Anzeigesprache von Windows. Unter **Sprachen und Eingabe → Oberflächensprache (nach Neustart)** kannst du Englisch, Russisch, Deutsch, Französisch oder Spanisch wählen. Speichere die Einstellungen und starte den Assistenten neu. Für weitere Systemsprachen wird Englisch verwendet. Ausgangssprache (`auto` zur Erkennung), Zielsprache für Chat und Sprache für eigene Nachrichten werden separat eingestellt.

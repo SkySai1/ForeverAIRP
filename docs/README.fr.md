@@ -19,6 +19,8 @@ py -3.11 -m venv .venv
 
 Avec Python 64 bits, `.\build-exe.ps1` télécharge les dépendances et crée `dist\ForeverAIRP.exe` avec son icône, les traductions, les sons et les bibliothèques vocales. Pour utiliser votre icône, lancez `.\build-exe.ps1 -IconPath '.\icone.png'` avec un PNG carré d’au moins 256 × 256 pixels ou un fichier ICO.
 
+Sur le poste de compilation, activez **tcl/tk and IDLE** dans le programme d’installation de Python pour Windows. Avant de remplacer le fichier EXE dans `dist`, le script ouvre l’interface avec un profil temporaire et vérifie que Tcl/Tk provient de l’exécutable. Vous pouvez ensuite le copier sur un poste sans Python.
+
 ## Connexion et langues
 
 L’addon utilise la langue du texte du client WoW. Par défaut, l’assistant utilise la langue d’affichage de Windows. Dans **Langues et saisie → Langue d’affichage (après redémarrage)**, choisissez l’anglais, le russe, l’allemand, le français ou l’espagnol. Enregistrez puis redémarrez l’assistant. L’anglais sert de langue de repli. La langue source (`auto` pour la détection), la langue des traductions reçues et celle des réponses se règlent séparément.
