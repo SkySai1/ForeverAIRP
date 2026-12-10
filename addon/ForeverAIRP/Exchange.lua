@@ -5,13 +5,34 @@ A.operations = {translate = "Перевод", explain = "Объяснение", 
                 reply = "Ответ", reply_rp = "Ответ RP", draft = "Своя реплика", voice = "Голосовая реплика"}
 local replies = {reply = true, reply_rp = true}
 
+local function hasName(value)
+    return codec.readable(value) and codec.hasText(value)
+end
+
 local function character()
-    local name = UnitName and UnitName("player")
-    local realm = GetRealmName and GetRealmName()
-    if not codec.readable(name) or not codec.readable(realm) or not codec.hasText(name) or not codec.hasText(realm) then
-        return nil
+    local getName = UnitNameUnmodified or UnitName or UnitFullName
+    local name, surname
+    if getName then name, surname = getName("player") end
+
+    local regional = RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled()
+    local realm = not regional and GetRealmName and GetRealmName()
+    local key
+    if hasName(realm) then
+        if not hasName(name) then return nil end
+        key = name .. "-" .. realm
+    else
+        -- Forever names are unique within a region. The second name component is the surname.
+        if issecretvalue and (issecretvalue(name) or issecretvalue(surname)) then return nil end
+        if hasName(name) and hasName(surname) then
+            key = name .. " " .. surname
+        else
+            local fullName = GetUnitName and GetUnitName("player")
+            key = hasName(fullName) and fullName or name
+            if not hasName(key) then return nil end
+        end
+        local region = GetCurrentRegionName and GetCurrentRegionName()
+        if hasName(region) then key = key .. " (" .. region .. ")" end
     end
-    local key = name .. "-" .. realm
     if #key <= 128 and codec.validUTF8(key) and not key:find("[%z\1-\31\127]") then return key end
 end
 
@@ -19,7 +40,7 @@ function A.prepareRequest(op, row, body, reuseCompleted)
     if not A.operations[op] then return nil, "Неизвестная операция." end
     if not row and op ~= "draft" and op ~= "voice" then return nil, "Сначала выберите реплику." end
     local who = character()
-    if not who then return nil, "Имя персонажа или мира пока недоступно." end
+    if not who then return nil, "Имя персонажа недоступно. После загрузки мира нажмите кнопку ещё раз." end
     body = body or ""
     if not codec.readable(body) or not codec.validUTF8(body) or #body > 2048 or body:find("[%z\1-\31\127]")
         or (op == "draft" and not codec.hasText(body)) or (op ~= "draft" and body ~= "") then

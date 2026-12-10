@@ -186,11 +186,58 @@ class CompactTranslationTests(unittest.TestCase):
         queries = [self.prepare(label) for label in ("Перевести", "Ответить", "Ответить RP", "Перевести")]
         self.assertEqual([q.operation for q in queries], ["translate", "reply", "reply_rp", "translate"])
         self.assertEqual(len({q.id for q in queries}), 3)
+        self.assertEqual(queries[0].character, "Руна Ветролист (EU)")
         self.assertEqual(queries[0], queries[-1])
         for q in queries:
             self.assertEqual(replace(q, id=queries[0].id, operation="translate"), queries[0])
         self.assertTrue(self.game.source.focus and self.game.source.highlight)
         self.assertFalse(self.game.transfer.shown or self.game.journal.shown)
+
+    def test_surname_and_region_keep_namesake_players_in_separate_profiles(self):
+        self.game.pen()
+        first = self.prepare("Ответить RP")
+        self.game.lua.execute('UnitName = function() return "Руна", "Седая" end')
+        second = self.prepare("Ответить RP")
+        self.game.lua.execute('GetCurrentRegionName = function() return "US" end')
+        third = self.prepare("Ответить RP")
+        self.assertEqual([q.character for q in (first, second, third)],
+                         ["Руна Ветролист (EU)", "Руна Седая (EU)", "Руна Седая (US)"])
+        self.assertEqual(len({first.id, second.id, third.id}), 3)
+
+    def test_legacy_client_keeps_the_existing_realm_profile(self):
+        self.game.lua.execute('RegionalUniqueNamesEnabled = nil; GetRealmName = function() return "Седой Лес" end; '
+                              'UnitName = function() return "Руна" end')
+        self.game.pen()
+        self.assertEqual(self.prepare("Перевести").character, "Руна-Седой Лес")
+
+    def test_regional_profile_uses_unmodified_name_even_when_a_realm_is_visible(self):
+        self.game.lua.execute('UnitNameUnmodified = function() return "Руна", "Ветролист" end; '
+                              'UnitName = function() return "Маска" end; GetRealmName = function() return "Realm" end')
+        self.game.pen()
+        self.assertEqual(self.prepare("Ответить RP").character, "Руна Ветролист (EU)")
+
+    def test_hidden_realm_without_regional_flag_still_allows_the_selected_action(self):
+        self.game.lua.execute('RegionalUniqueNamesEnabled = nil; GetRealmName = function() return SECRET end; '
+                              'GetCurrentRegionName = function() return "" end')
+        self.game.pen()
+        query = self.prepare("Ответить")
+        self.assertEqual((query.character, query.original), ("Руна Ветролист", "For Azeroth!"))
+
+    def test_full_display_name_works_with_missing_realm_and_region_apis(self):
+        self.game.lua.execute('UnitName = nil; RegionalUniqueNamesEnabled = nil; GetRealmName = nil; '
+                              'GetCurrentRegionName = nil; GetUnitName = function() return "Руна Ветролист" end')
+        self.game.pen()
+        self.assertEqual(self.prepare("Перевести").character, "Руна Ветролист")
+
+    def test_unavailable_or_invalid_identity_can_be_retried_on_the_same_selection(self):
+        self.game.pen()
+        for value in ('nil', 'SECRET', '"Руна", SECRET', '"Руна", string.char(255)', 'string.rep("я", 65)'):
+            self.game.lua.execute(f'UnitName = function() return {value} end')
+            self.game.click(self.game.panel, "Перевести")
+            self.assertIsNone(self.game.addon.lastRequest)
+            self.assertEqual(self.game.source.text, "For Azeroth!")
+        self.game.lua.execute('UnitName = function() return "Руна", "Ветролист" end')
+        self.assertEqual(self.prepare("Перевести").character, "Руна Ветролист (EU)")
 
     def test_failed_action_clears_previous_metadata_and_delayed_results_stay_in_history(self):
         self.game.pen()

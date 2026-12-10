@@ -20,7 +20,7 @@ class JournalTests(unittest.TestCase):
         self.game.click(self.game.journal, "[SAY] Jaina · One")
         self.game.capture("Three", "Страж", "CHAT_MSG_MONSTER_SAY")
         chosen = self.action("Объяснить")
-        self.assertEqual((chosen.operation, chosen.original, chosen.character), ("explain", "One", "Руна-Forever"))
+        self.assertEqual((chosen.operation, chosen.original, chosen.character), ("explain", "One", "Руна Ветролист (EU)"))
         self.assertTrue(self.game.field.highlight)
 
     def test_last_page_tracks_npc_dialogue_and_older_pages_keep_original_order(self):

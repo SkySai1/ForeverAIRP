@@ -54,7 +54,7 @@ class ContextStore:
     def save_profile(self, profile):
         name, *notes = astuple(profile)
         if not name.strip() or len(name.encode()) > 128 or any(ord(c) < 32 or ord(c) == 127 for c in name):
-            raise ValueError("Укажите имя и мир персонажа (до 128 байт).")
+            raise ValueError("Укажите имя профиля персонажа (до 128 байт).")
         if any(len(note.encode()) > 4096 for note in notes):
             raise ValueError("В каждом поле профиля помещается до 4096 байт UTF-8.")
         with self.database() as db:

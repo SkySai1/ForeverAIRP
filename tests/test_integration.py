@@ -103,6 +103,7 @@ class ExchangeTests(GuiCase):
     def test_chat_pencil_to_http_plain_and_rp_replies_and_manual_chat_paste(self):
         def respond(instruction, payload):
             self.assertEqual(payload["selected"]["text"], "Tea?")
+            self.assertEqual(payload["character"], "Руна Ветролист (EU)")
             reply = "*Raises a cup.*" if "royal court" in instruction else "Yes, please."
             return {"language": "en", "translation": "Чаю?", "reply": reply}
 

@@ -204,7 +204,7 @@ class App:
 
     def _profile_tab(self, tab):
         tab.columnconfigure(1, weight=1)
-        ttk.Label(tab, text="Персонаж-мир").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        ttk.Label(tab, text="Персонаж").grid(row=0, column=0, sticky="w", padx=(0, 8))
         self.profile_name = ttk.Combobox(tab, postcommand=lambda: self._action(self._list_profiles))
         self.profile_name.grid(row=0, column=1, sticky="ew")
         self.profile_name.bind("<<ComboboxSelected>>", lambda _: self._action(self._load_profile))

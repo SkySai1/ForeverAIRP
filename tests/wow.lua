@@ -7,8 +7,10 @@ SECRET = {}
 function issecretvalue(value) return rawequal(value, SECRET) or value == "protected-value" end
 function GetServerTime() return 1700000000 end
 function GetTime() return 15.125 end
-function UnitName() return "Руна" end
-function GetRealmName() return "Forever" end
+function UnitName() return "Руна", "Ветролист" end
+function RegionalUniqueNamesEnabled() return true end
+function GetRealmName() return "" end
+function GetCurrentRegionName() return "EU" end
 C_EventUtils = {IsEventValid = function(event) return event ~= "CHAT_MSG_INSTANCE_CHAT_LEADER" end}
 
 local widget = {}
