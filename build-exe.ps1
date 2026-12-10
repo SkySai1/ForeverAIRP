@@ -34,26 +34,28 @@ try {
         }
         if ($LASTEXITCODE -ne 0) { throw 'Could not create the build environment.' }
     }
-    & $python -c "import sys, tkinter; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
-    if ($LASTEXITCODE -ne 0) { throw 'Building ForeverAIRP requires Python 3.11+ with Tk.' }
+    & $python -I -c "import sys, tkinter; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Building ForeverAIRP requires Python 3.11+ with the 'tcl/tk and IDLE' installer component."
+    }
     & $python -m pip --disable-pip-version-check install '.[build,voice]'
     if ($LASTEXITCODE -ne 0) { throw 'Could not install the build dependencies.' }
 
     $staging = Join-Path $buildDir 'bundle'
+    $built = Join-Path $staging 'ForeverAIRP.exe'
     $options = @(
-        '--onefile', '--windowed', '--noupx', '--name', 'ForeverAIRP',
+        '--clean', '--onefile', '--windowed', '--noupx', '--name', 'ForeverAIRP',
         '--icon', $icon.FullName, '--paths', $PSScriptRoot,
         '--collect-data', 'foreverairp', '--collect-data', 'faster_whisper',
         '--collect-binaries', 'ctranslate2',
         '--specpath', $buildDir, '--workpath', (Join-Path $buildDir 'pyinstaller'),
         '--distpath', $staging, (Join-Path $PSScriptRoot 'foreverairp\__main__.py')
     )
-    & $python -m PyInstaller @options
-    if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed to build ForeverAIRP.' }
+    & $python -I (Join-Path $PSScriptRoot 'scripts\build_windows.py') $built @options
+    if ($LASTEXITCODE -ne 0) { throw 'ForeverAIRP failed to build or start. See the error above.' }
 
     $dist = New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'dist')
     $exe = Join-Path $dist.FullName 'ForeverAIRP.exe'
-    $built = Join-Path $staging 'ForeverAIRP.exe'
     if ([IO.File]::Exists($exe)) {
         [IO.File]::Replace($built, $exe, [System.Management.Automation.Language.NullString]::Value)
     } else {

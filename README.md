@@ -21,6 +21,8 @@ Subsequent launches can use `.\.venv\Scripts\foreverairp.exe`. When updating, re
 
 Run `.\build-exe.ps1` from the repository root with 64-bit Python 3.11+ and Tk installed. The script creates `build\venv`, downloads dependencies and writes `dist\ForeverAIRP.exe` with its icon, interface translations, notification sounds and voice libraries. Download the speech model later on the **Languages and input** tab or choose a local model. To supply an icon, run `.\build-exe.ps1 -IconPath '.\my-icon.png'` with a square PNG of at least 256 × 256 pixels or an ICO. The default icon is a gold quill on a teal chat bubble.
 
+On the build computer, enable **tcl/tk and IDLE** in the Windows Python installer. Before replacing the EXE in `dist`, the script opens the packaged interface in a temporary profile and checks that Tcl/Tk loaded from the bundle. You can copy that EXE to a Windows computer without Python.
+
 ## Connection and languages
 
 The addon follows the WoW client's text language. The assistant follows the Windows display language by default. To override it, open **Languages and input → Interface language (after restart)**, choose a language, save settings and restart the assistant. Both interfaces support English, Russian, German, French and Spanish, with English as the fallback.
@@ -103,6 +105,6 @@ Select **Voice** in `/fairp journal` and copy the request. When the microphone i
 .\build\venv\Scripts\python.exe -m unittest discover -s tests -p test_build.py -v
 ```
 
-Tests run the shipped Lua in Lua 5.1 with a simulated game API, Tk, a test clipboard and a local HTTP server. Voice tests use short PCM samples and device/model stand-ins. Build tests inspect the resources and libraries inside the EXE.
+Tests run the shipped Lua in Lua 5.1 with a simulated game API, Tk, a test clipboard and a local HTTP server. Voice tests use short PCM samples and device/model stand-ins. Build tests start the EXE and inspect its embedded resources and libraries.
 
 For a live check, translate a player line and an NPC line, switch reply style before copying, edit and retranslate a reply, and verify insertion and session history. Open a second session, collapse and restore the window, move the minimap icon and check its position after `/reload`. During another request, copy unrelated text and recover the result from its transaction. Verify recording with the microphone hotkey. List the models for your server or signed-in account and translate a selected line.
