@@ -72,7 +72,7 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(plan.models(), [("one", "First"), ("two", "two")])
             http.assert_called_once_with(ChatGPTPlan.URL + "/models", token="account-token")
 
-    def test_plan_stream_returns_only_completed_text_and_sends_store_false(self):
+    def test_plan_stream_sends_a_user_message_and_returns_only_completed_text(self):
         body = stream({"type": "response.output_text.delta", "delta": "Bon"},
                       {"type": "response.output_text.delta", "delta": "jour"}, {"type": "response.completed"})
         with patch("foreverairp.providers.request", return_value=body) as http:
@@ -81,7 +81,8 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(http.call_args.args[0], ChatGPTPlan.URL + "/responses")
         self.assertEqual(http.call_args.kwargs["token"], "account-token")
         self.assertEqual(json.loads(http.call_args.kwargs["data"]),
-                         {"model": "account-model", "instructions": "instr", "input": "user", "store": False, "stream": True})
+                         {"model": "account-model", "instructions": "instr", "input": [{"role": "user", "content": "user"}],
+                          "store": False, "stream": True})
 
     def test_truncated_failed_and_empty_streams_discard_partial_answer(self):
         delta = {"type": "response.output_text.delta", "delta": "partial"}

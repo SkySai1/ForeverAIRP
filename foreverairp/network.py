@@ -1,5 +1,6 @@
 """HTTP routing shared by the assistant's providers, sign-in and downloads."""
 
+import os
 import sys
 from ipaddress import ip_address
 from urllib.error import HTTPError, URLError
@@ -21,13 +22,14 @@ def _is_loopback(host):
 class _SystemProxy(ProxyHandler):
     def __init__(self):
         super().__init__({})  # Select a route for each URL, including redirects.
+        self.use_environment = os.environ.get("FOREVERAIRP_PROXY_MODE", "system").casefold() == "environment"
 
     def http_open(self, req):
         if req.has_proxy() or _is_loopback(urlsplit(req.full_url).hostname or ""):
             return None
         if sys.platform == "win32":
-            proxies = getproxies_environment()
-            if proxy_bypass_environment(req.host, proxies):
+            proxies = getproxies_environment() if self.use_environment else {}
+            if proxies and proxy_bypass_environment(req.host, proxies):
                 return None
             if req.type not in proxies:
                 from .winhttp import open_request

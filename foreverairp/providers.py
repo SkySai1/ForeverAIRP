@@ -139,7 +139,8 @@ class ChatGPTPlan:
                 and isinstance(m.get("slug"), str) and m["slug"].strip()]
 
     def complete(self, model, instruction, text):
-        payload = {"model": model, "instructions": instruction, "input": text, "store": False, "stream": True}
+        payload = {"model": model, "instructions": instruction, "input": [{"role": "user", "content": text}],
+                   "store": False, "stream": True}
         with request(self.URL + "/responses", token=self.session.token(), data=json_bytes(payload),
                      accept="text/event-stream") as response:
             try:

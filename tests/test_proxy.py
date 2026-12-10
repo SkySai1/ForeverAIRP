@@ -48,6 +48,8 @@ class SystemProxyTests(unittest.TestCase):
 
     def setUp(self):
         from foreverairp import winhttp
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("FOREVERAIRP_PROXY_MODE", None)
         self.proxy = self.endpoint()
         self.process_proxies = self.enterContext(patch.object(network, "getproxies_environment", return_value={}))
         native_open = winhttp._open
@@ -59,7 +61,35 @@ class SystemProxyTests(unittest.TestCase):
 
         self.sessions = self.enterContext(patch.object(winhttp, "_open", side_effect=open_session))
 
+    def test_inherited_http_proxy_cannot_replace_the_windows_proxy(self):
+        inherited = self.endpoint()
+        self.process_proxies.return_value = {"http": f"http://127.0.0.1:{inherited.server_port}"}
+        url = "http://models.example.invalid/v1"
+        self.proxy.routes[url + "/models"] = (200, {}, b'{"data":[{"id":"system"}]}')
+        self.assertEqual(CompatibleServer(url).models(), [("system", "system")])
+        self.assertFalse(inherited.requests)
+        self.sessions.assert_called_once()
+
+    def test_inherited_https_proxy_cannot_replace_the_windows_tunnel(self):
+        inherited = self.endpoint()
+        target = "models.example.invalid:443"
+        self.process_proxies.return_value = {"https": f"http://127.0.0.1:{inherited.server_port}"}
+        self.proxy.routes[target] = (407, {}, b"")
+        with self.assertRaisesRegex(ValueError, "Прокси.*407"):
+            CompatibleServer("https://models.example.invalid").models()
+        self.assertEqual(self.proxy.requests[0][:2], ("CONNECT", target))
+        self.assertFalse(inherited.requests)
+
+    def test_inherited_no_proxy_cannot_skip_the_windows_route(self):
+        self.process_proxies.return_value = {"no": "*"}
+        url = "http://models.example.invalid/v1"
+        self.proxy.routes[url + "/models"] = (200, {}, b'{"data":[]}')
+        with patch.object(socket, "getaddrinfo", side_effect=AssertionError("unexpected direct request")):
+            self.assertEqual(CompatibleServer(url).models(), [])
+        self.assertEqual(self.proxy.requests[0][:2], ("GET", url + "/models"))
+
     def test_server_catalog_and_utf8_completion_use_windows_for_their_scheme(self):
+        os.environ["FOREVERAIRP_PROXY_MODE"] = "environment"
         self.process_proxies.return_value = {"no": "bypass.invalid", "https": "http://127.0.0.1:1"}
         url = "http://models.example.invalid/v1"
         self.proxy.routes[url + "/models"] = (200, {}, b'{"data":[{"id":"local"}]}')
@@ -97,6 +127,7 @@ class SystemProxyTests(unittest.TestCase):
         self.assertEqual([r[1] for r in self.proxy.requests], [url + "/models"])
 
     def test_asr_redirect_reselects_the_proxy_and_preserves_signed_url_and_bytes(self):
+        self.process_proxies.return_value = {"no": "cdn.example.invalid"}
         origin, cdn = self.proxy, self.endpoint()
         base = "http://files.example.invalid/rev"
         signed = "http://cdn.example.invalid/blob%2Fdata?signature=a%2Bb%3D&part=1"
@@ -123,15 +154,18 @@ class SystemProxyTests(unittest.TestCase):
         direct = self.endpoint()
         direct.routes["/v1/models"] = (200, {}, b'{"data":[{"id":"on-device"}]}')
         self.process_proxies.return_value = {"http": f"http://127.0.0.1:{self.proxy.server_port}"}
-        for host in ("127.0.0.1", "localhost"):
-            with self.subTest(host=host):
-                client = CompatibleServer(f"http://{host}:{direct.server_port}/v1")
-                self.assertEqual(client.models(), [("on-device", "on-device")])
-        self.assertEqual([r[1] for r in direct.requests], ["/v1/models"] * 2)
+        for mode in ("system", "environment"):
+            os.environ["FOREVERAIRP_PROXY_MODE"] = mode
+            for host in ("127.0.0.1", "localhost"):
+                with self.subTest(mode=mode, host=host):
+                    client = CompatibleServer(f"http://{host}:{direct.server_port}/v1")
+                    self.assertEqual(client.models(), [("on-device", "on-device")])
+        self.assertEqual([r[1] for r in direct.requests], ["/v1/models"] * 4)
         self.sessions.assert_not_called()
         self.assertFalse(self.proxy.requests)
 
     def test_matching_no_proxy_uses_direct_connection(self):
+        os.environ["FOREVERAIRP_PROXY_MODE"] = "environment"
         direct = self.endpoint()
         direct.routes["/models"] = (200, {}, b'{"data":[]}')
         self.process_proxies.return_value = {"no": ".internal.invalid"}
@@ -173,7 +207,7 @@ class SystemProxyTests(unittest.TestCase):
             302, {"Location": f"http://127.0.0.1:{direct.server_port}/download"}, b"")
         proxy = f"http://user:test@127.0.0.1:{self.proxy.server_port}"
         self.process_proxies.return_value = {"http": proxy}
-        with patch.dict(os.environ, {"http_proxy": proxy, "no_proxy": ""}):
+        with patch.dict(os.environ, {"FOREVERAIRP_PROXY_MODE": "environment", "http_proxy": proxy, "no_proxy": ""}):
             with network.open_url("http://download.example.invalid/start", timeout=2) as response:
                 self.assertEqual(response.read(), b"model")
         self.sessions.assert_not_called()
@@ -185,7 +219,7 @@ class SystemProxyTests(unittest.TestCase):
         self.proxy.routes[target] = (407, {}, b"")
         proxy = f"http://127.0.0.1:{self.proxy.server_port}"
         self.process_proxies.return_value = {"https": proxy}
-        with patch.dict(os.environ, {"https_proxy": proxy, "no_proxy": ""}):
+        with patch.dict(os.environ, {"FOREVERAIRP_PROXY_MODE": "environment", "https_proxy": proxy, "no_proxy": ""}):
             with self.assertRaisesRegex(ValueError, "Прокси.*407"):
                 CompatibleServer("https://models.example.invalid").models()
         self.assertEqual(self.proxy.requests[0][:2], ("CONNECT", target))

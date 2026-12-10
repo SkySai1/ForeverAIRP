@@ -1,6 +1,8 @@
+import io
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from foreverairp.wire import RESULT_MARK, Request
@@ -8,6 +10,33 @@ from support import Game, GuiCase
 
 
 class ExchangeTests(GuiCase):
+    def test_chatgpt_plan_translates_the_selected_line_as_one_user_message(self):
+        self.app.values["provider"].set("chatgpt")
+        self.app.values["plan_model"].set("plan-model")
+        self.app.plan_models = [("plan-model", "Plan Model")]
+        self.app.plan = SimpleNamespace(token=lambda: "test-token")
+        game = Game()
+        game.capture('Hello, "Вера"!', "Страж")
+        game.pen()
+        game.click(game.panel, "Перевести")
+
+        answer = {"language": "en", "text": "Привет, Вера!"}
+        event = {"type": "response.output_text.delta", "delta": json.dumps(answer)}
+        stream = b"data: " + json.dumps(event).encode() + b'\n\ndata: {"type":"response.completed"}\n\n'
+        with patch("foreverairp.providers.open_url", return_value=io.BytesIO(stream)) as http:
+            self.clipboard.put(game.source.text)
+            self.wait_for(lambda: self.clipboard.text.startswith(RESULT_MARK))
+
+        payload = json.loads(http.call_args.args[0].data)
+        self.assertEqual(len(payload["input"]), 1)
+        message = payload["input"][0]
+        self.assertEqual(message["role"], "user")
+        self.assertEqual(json.loads(message["content"])["selected"],
+                         {"channel": "SAY", "author": "Страж", "text": 'Hello, "Вера"!'})
+        self.assertNotIn("Вера", payload["instructions"])
+        game.deliver(self.clipboard.text)
+        self.assertEqual(game.translation.text, answer["text"])
+
     def test_log_follow_delivers_new_unicode_lines_and_translations_to_addon(self):
         game = Game()
         path = self.directory / "WoWChatLog.txt"
